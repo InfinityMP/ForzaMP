@@ -1,0 +1,27 @@
+# Private load tool of forzamp-server: `fi-load`
+# drives a running server over HTTP like N game sessions (synthetic players and bytes only) and
+# reports latency per route family, errors, SQLITE_BUSY sightings and the data folder's sizes.
+# It depends on no server crate but the codec (fi-xtsw) and the game data loader.
+[package]
+name = "fi-node-load"
+version = "0.0.0"
+description = "Private load tool of forzamp-server."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fi-load"
+path = "src/bin/fi-load.rs"
+
+[dependencies]
+fi-gamedata = { path = "../../server/crates/fi-gamedata" }
+# Synthetic ghosts, livery containers and PNG previews.
+fi-peerdata-tests = { path = "../fi-peerdata-tests" }
+fi-xtsw = { path = "../../server/crates/fi-xtsw" }
+serde_json = { version = "=1.0.154" }
+ureq = { version = "=3.4.2", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

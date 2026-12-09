@@ -706,7 +706,19 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "uuid",
+]
+
+[[package]]
+name = "fi-node-load"
+version = "0.0.0"
+dependencies = [
+ "fi-gamedata",
+ "fi-peerdata-tests",
+ "fi-xtsw",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
