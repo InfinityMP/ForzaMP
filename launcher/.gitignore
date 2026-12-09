@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+artifacts/
+.vs/
+*.user
+
+# secrets: never committed (the itch.io API key is the server's, not the launcher's)
+itchiokey
+*.key
+.env*
+

@@ -1,0 +1,22 @@
+# Builds the game data directory (FI_GAME_DATA_DIR, `fi-world --data-dir`) on the player's own PC
+# from their own install (OD-253 B4g): the pure-Rust port of tools/gamedata, byte for byte, so the
+# release launcher needs no Python. Reads the install (a minimal PE reader, a bounded SQLite reader,
+# zip members); the published tables of server/gamedata/ are compiled in. No game file here.
+[package]
+name = "fi-gamedata-build"
+version = "0.0.0"
+description = "ForzaMP game data builder: the player's own install to a manifest-checked game data directory, as tools/gamedata writes it."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The stringtable zips' deflated members (pure Rust, forbid(unsafe_code); the fi-peerdata pin).
+miniz_oxide = "=0.9.1"
+# The manifest's and the sources' SHA-256 (the fi-gamedata pin).
+sha2 = "=0.11.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

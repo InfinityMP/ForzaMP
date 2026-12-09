@@ -1,0 +1,21 @@
+# Private tests of fi-store, the game store `game.sqlite` of forzamp-server (OD-254 M1, M2 S1;
+# docs/server/od254/m2/S1.md): the file's header, schema, pre-release fingerprint and refusals,
+# the writer thread and the read-only pool (concurrent reads during writes, no SQLITE_BUSY), and
+# rows and purges of several synthetic players (made-up XUIDs and names, never a game file).
+[package]
+name = "fi-store-tests"
+version = "0.0.0"
+description = "Private tests of fi-store."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-store = { path = "../../server/crates/fi-store" }
+rusqlite = { version = "=0.39.0", features = ["bundled"] }
+tempfile = { version = "=3.27.0" }
+tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread", "sync"] }
+
+[lints.rust]
+unsafe_code = "forbid"

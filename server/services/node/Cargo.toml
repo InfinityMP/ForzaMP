@@ -1,0 +1,59 @@
+# forzamp-server (OD-254, docs/contracts/SERVER.md): the one executable of a server. It serves the
+# seat API of fi-lobby (/seat/v1, /privacy, /ping; SEAT_API.md), the game plane (/{host}/{path},
+# SERVER.md §9) over one shared SQLite store keyed by the game session's XUID, and supervises the
+# Lobby Engine as a child role of the same file (`forzamp-server engine …`, SERVER.md §8; the
+# engine's code is engine, GPL-3.0-only, linked by path). No database server, no TLS stack
+# beyond what the engine's agent links, no environment configuration.
+[package]
+name = "fi-node"
+version = "0.1.0"
+description = "ForzaMP server: the seat API, the game plane and the Lobby Engine in one executable."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "forzamp-server"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "matched-path", "tracing"] }
+bytes = "=1.12.1"
+# The agent's public key from keys/agent.key (the M1 trusted agent, SERVER.md §8a).
+ed25519-dalek = "=3.0.0"
+fi-auth = { path = "../../crates/fi-auth" }
+# The game plane (src/game): `UnixMs` of the Monthly Rivals calendar, the game data (car ids,
+# tracks, boards, the score gates), the bounded upload checks, the game store and the xtsw codec.
+fi-domain = { path = "../../crates/fi-domain" }
+fi-gamedata = { path = "../../crates/fi-gamedata" }
+fi-gamedb = { path = "../../crates/fi-gamedb" }
+fi-lobby = { path = "../lobby" }
+# `gamedata build` and the build at start from `--game-dir` (SERVER.md §4.3).
+fi-gamedata-build = { path = "../../crates/fi-gamedata-build" }
+fi-peerdata = { path = "../../crates/fi-peerdata" }
+fi-protocol = { path = "../../crates/fi-protocol" }
+fi-registry = { path = "../../crates/fi-registry" }
+fi-runtime = { path = "../../crates/fi-runtime" }
+fi-store = { path = "../../crates/fi-store" }
+fi-xtsw = { path = "../../crates/fi-xtsw" }
+# The Lobby Engine (GPL-3.0-only, WINDOWS; CR-S163): `serve_main` for the engine roles and its
+# counting allocator. One combined executable is allowed by section 13 of both licences.
+lobby-engine = { path = "../../../engine" }
+# The game store's queries (the same pin as fi-store and fi-registry).
+rusqlite = { version = "=0.39.0", features = ["bundled"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+# LAN discovery's socket with address reuse (SERVER.md §11; already in the lock file via tokio).
+socket2 = "=0.6.5"
+tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "process", "fs"] }
+# Streams a backup archive to its download (`io::ReaderStream`; already in the lock file).
+tokio-util = { version = "=0.7.20", default-features = false, features = ["io"] }
+tracing = "=0.1.44"
+# JSON-line logs on standard error (standard output carries the ready line only).
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "fmt", "registry", "env-filter", "json"] }
+uuid = { version = "=1.28.0", features = ["v4", "v5"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

@@ -1,0 +1,13 @@
+# The game data directory (crate fi-gamedata): the server compiles with no game data and reads it
+# at run time from FI_GAME_DATA_DIR. Tests and `cargo run` use the `gamedata/` folder of this tree
+# (the published tables, plus the extracted files that `python3 -I gamedata/tools/build.py --out
+# gamedata ...` writes from a game install; those stay out of Git). An explicit FI_GAME_DATA_DIR wins.
+[env]
+FI_GAME_DATA_DIR = { value = "gamedata", relative = true }
+
+# Windows builds link the C runtime statically (owner, 2026-12-04): the shipped forzamp-server.exe
+# then runs on a PC without the Visual C++ Redistributable (vcruntime140.dll). The cc crate follows
+# the flag, so SQLite and ring are compiled with /MT too. An explicit RUSTFLAGS environment
+# variable replaces this setting: keep the flag there if you set one.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

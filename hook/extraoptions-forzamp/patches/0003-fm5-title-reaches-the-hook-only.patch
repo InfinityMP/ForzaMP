@@ -1,0 +1,42 @@
+--- a/shared/adapters/azimuth.c
++++ b/shared/adapters/azimuth.c
+@@ -15,6 +15,13 @@
+ #endif
+ 
+ #define FH2_TITLE_ID 0x1a96545bu
++/* ExtraOptions.ForzaMP (OD-206): these titles reach the ForzaMP hook and nothing else here when
++   upstream's FH2_ENABLE_FM5 (fm5/fm5.c) is off; with it on, patch 0004 starts the hook from FM5's branch. */
++static const unsigned fi_hook_titles[] = {0x7b35d917u};
++static int fi_hook_title(unsigned title) {
++    for (unsigned i = 0; i < ARRAY_COUNT(fi_hook_titles); ++i) if (fi_hook_titles[i] == title) return 1;
++    return 0;
++}
+ 
+ typedef struct {
+     AzimuthBuild build;
+@@ -145,7 +152,7 @@
+ }
+ 
+ static int supported_title(unsigned title) {
+-    if (title == FH2_TITLE_ID) return 1;
++    if (title == FH2_TITLE_ID || fi_hook_title(title)) return 1;
+ #ifdef FH2_ENABLE_FM5
+     if (title == FM5_TITLE_ID) return 1;
+ #endif
+@@ -249,7 +256,15 @@
+                 notify_refusal();
+         } else
+ #endif
+-        if (!mapped ||
++        if (fi_hook_title(title)) {
++            /* Never FH2's runtime, settings, save adapter or DLL loader: fi_eo_game_mapped checks the
++               image against the build it knows and refuses any other. */
++            if (!mapped) {
++                refuse("REFUSED: Azimuth's mapped game could not be read. No game patches applied.");
++            } else {
++                fi_eo_game_mapped(game, mod_instance);
++            }
++        } else if (!mapped ||
+             !memory_read(game, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+             dos.e_lfanew < 64 || dos.e_lfanew > 4096 ||
+             !memory_read(game + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE ||

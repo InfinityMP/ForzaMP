@@ -1,0 +1,11 @@
+* text=auto eol=lf
+# The hook's C sources and kernel32.def use CRLF (ExtraOptions' convention; build.py checks it).
+src/** text eol=crlf
+*.def text eol=crlf
+*.py text eol=lf
+# ExtraOptions.ForzaMP's patches carry ExtraOptions' CRLF source lines byte for byte.
+extraoptions-forzamp/patches/*.patch -text
+# ...and its settings file keeps ExtraOptions' CRLF (written beside azimuth.exe as these bytes).
+extraoptions-forzamp/FH3_ExtraOptions.ini -text
+# The tests' fixtures keep their bytes as they are (some CRLF, some LF).
+tests/** -text

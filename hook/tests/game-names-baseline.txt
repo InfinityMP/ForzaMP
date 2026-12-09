@@ -1,0 +1,4 @@
+# W11: MOD_VERSION's "+fh2online.N" label: build.py reads it as written (the FILEVERSION's last part, the self-update's marker).
+src/core/forzamp_base.h: a game id inside a string
+# W11: W7b's GameSessionReady log lines cite the task that verified them (fm5-11), not a game; only party_session_ready (FM5) logs them.
+src/forzamp/freeroam/freeroam_ready.c: a game id inside a string

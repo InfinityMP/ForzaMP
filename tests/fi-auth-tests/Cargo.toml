@@ -1,0 +1,33 @@
+# Private tests of fi-auth (T-1115 flip, OD-247): the package lives in
+# apps/forzamp-horizon/server/crates/fi-auth; its tests, fixtures and examples stay in this repository.
+[package]
+name = "fi-auth-tests"
+version = "0.0.0"
+description = "Private tests of fi-auth."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-auth = { path = "../../server/crates/fi-auth" }
+aes = { version = "=0.9.3", default-features = false }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+base64 = { version = "=0.22.1" }
+ctr = { version = "=0.10.1", default-features = false }
+ed25519-dalek = { version = "=3.0.0" }
+fi-protocol = { path = "../../server/crates/fi-protocol" }
+getrandom = { version = "=0.4.3" }
+hmac = { version = "=0.13.0" }
+jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["rust_crypto"] }
+rsa = { version = "=0.9.10", features = ["getrandom"] }
+scrypt = { version = "=0.12.0", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154" }
+sha1 = { version = "=0.11.0" }
+sha2 = { version = "=0.11.1" }
+subtle = { version = "=2.6.1" }
+thiserror = { version = "=2.0.21" }
+
+[lints.rust]
+unsafe_code = "forbid"

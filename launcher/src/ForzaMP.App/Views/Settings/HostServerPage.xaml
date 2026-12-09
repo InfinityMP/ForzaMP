@@ -1,0 +1,152 @@
+<UserControl x:Class="ForzaMP.App.Views.Settings.HostServerPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:ForzaMP.App.Controls"
+             xmlns:input="clr-namespace:ForzaMP.App.Input"
+             Focusable="False">
+  <!-- DataContext: HostServerViewModel. What hosting is and what friends need (plain words, first), the server program
+       (shipped with ForzaMP, or one the player has), Host online / Stop hosting / Manage, the addresses friends type,
+       Fix Firewall, a server in another folder. -->
+  <UserControl.Resources>
+    <Style x:Key="Note" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+      <Setter Property="Margin" Value="20,16,20,0" />
+    </Style>
+    <Style x:Key="FactIcon" TargetType="c:Icon">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="StrokeThickness" Value="1.9" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="Margin" Value="0,2,22,0" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+    </Style>
+    <Style x:Key="Fact" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+      <Setter Property="FontSize" Value="26" />
+      <Setter Property="LineHeight" Value="37" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+    </Style>
+  </UserControl.Resources>
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <c:PageHeader Title="{Binding Title}" Icon="{StaticResource Icon.Server}" />
+    <c:SmoothScrollViewer Grid.Row="1" Padding="16,26,24,60" EdgePadding="110" input:FocusNav.IsGroup="True" HorizontalAlignment="Center" Width="1400">
+      <StackPanel>
+        <!-- what hosting means, what friends need -->
+        <Border Style="{StaticResource Card}" Padding="34,30">
+          <StackPanel>
+            <TextBlock Text="{Binding S[srvadmin.host.what_title]}" Style="{StaticResource Text.Heading}" />
+            <TextBlock Text="{Binding S[srvadmin.host.what_text]}" Style="{StaticResource Text.Caption}" Margin="0,8,0,0" />
+            <Border Height="1.5" Background="{DynamicResource Brush.Rule}" Margin="0,22,0,20" />
+            <StackPanel Orientation="Horizontal">
+              <c:Icon Data="{StaticResource Icon.Friends}" Style="{StaticResource FactIcon}" />
+              <TextBlock Text="{Binding S[srvadmin.host.fact_address]}" Style="{StaticResource Fact}" Width="1180" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+              <c:Icon Data="{StaticResource Icon.Signal}" Style="{StaticResource FactIcon}" />
+              <TextBlock Text="{Binding S[srvadmin.host.fact_ports]}" Style="{StaticResource Fact}" Width="1180" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+              <c:Icon Data="{StaticResource Icon.Globe}" Style="{StaticResource FactIcon}" />
+              <TextBlock Text="{Binding S[srvadmin.host.fact_tunnels]}" Style="{StaticResource Fact}" Width="1180" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+              <c:Icon Data="{StaticResource Icon.Warning}" Style="{StaticResource FactIcon}" Foreground="{DynamicResource Brush.Warn}" />
+              <TextBlock Text="{Binding S[srvadmin.host.fact_http_tunnels]}" Style="{StaticResource Fact}" Width="1180" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+              <c:Icon Data="{StaticResource Icon.Power}" Style="{StaticResource FactIcon}" />
+              <TextBlock Text="{Binding S[srvadmin.host.fact_lifetime]}" Style="{StaticResource Fact}" Width="1180" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+              <c:Icon Data="{StaticResource Icon.Info}" Style="{StaticResource FactIcon}" />
+              <TextBlock Text="{Binding S[srvadmin.host.fact_designs]}" Style="{StaticResource Fact}" Width="1180" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <TextBlock Text="{Binding S[srvadmin.host.experimental]}" Style="{StaticResource Note}" Foreground="{DynamicResource Brush.Warn}"
+                   Visibility="{Binding Experimental, Converter={StaticResource Conv.Visible}}" />
+
+        <!-- the program -->
+        <c:SectionHeader Text="{Binding S[srvadmin.host.program]}" />
+        <TextBlock Text="{Binding ProgramLine}" Style="{StaticResource Note}" />
+        <c:SettingsRow Label="{Binding S[srvadmin.host.pick]}" Kind="Chevron" Icon="{StaticResource Icon.Program}"
+                       Command="{Binding PickProgramCommand}" Caption="{Binding S[srvadmin.host.pick_row_caption]}" />
+
+        <!-- start, manage -->
+        <c:SectionHeader Text="{Binding S[srvadmin.host.server]}" />
+        <Border Style="{StaticResource Card}" Padding="28,22" Margin="0,8,0,6">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid Width="48" Height="48" Margin="0,0,24,0" VerticalAlignment="Center">
+              <c:Spinner Width="40" Height="40" Visibility="{Binding Busy, Converter={StaticResource Conv.Visible}}" />
+              <c:Icon Data="{StaticResource Icon.Server}" Width="44" Height="44" Visibility="{Binding Busy, Converter={StaticResource Conv.Visible}, ConverterParameter=!}" />
+            </Grid>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Text="{Binding RunLine}" Style="{StaticResource Text.Base}" FontSize="32" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding GamesLine}" Style="{StaticResource Text.Caption}" />
+              <TextBlock Text="{Binding DataLine}" Style="{StaticResource Text.Small}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="20,0,0,0">
+              <c:ConsoleButton Kind="Primary" Icon="{StaticResource Icon.Play}" Content="{Binding S[srvadmin.host.start]}" Command="{Binding StartCommand}"
+                               input:FocusNav.IsDefault="True" Height="76" Padding="30,0"
+                               Visibility="{Binding Stopped, Converter={StaticResource Conv.Visible}}" />
+              <c:ConsoleButton Kind="Primary" Icon="{StaticResource Icon.Settings}" Content="{Binding S[srvadmin.host.manage]}" Command="{Binding ManageCommand}"
+                               Height="76" Padding="30,0" Margin="0,0,0,10" Visibility="{Binding Running, Converter={StaticResource Conv.Visible}}" />
+              <c:ConsoleButton Kind="Secondary" Icon="{StaticResource Icon.Power}" Content="{Binding S[srvadmin.host.stop]}" Command="{Binding StopCommand}"
+                               Height="76" Padding="30,0" Visibility="{Binding CanStop, Converter={StaticResource Conv.Visible}}" />
+            </StackPanel>
+          </Grid>
+        </Border>
+        <TextBlock Text="{Binding Note}" Visibility="{Binding Note, Converter={StaticResource Conv.Visible}}">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding NoteIsError}" Value="True">
+                  <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <!-- what friends type: each address with Copy (the launcher itself joins this PC's own) -->
+        <StackPanel Visibility="{Binding Running, Converter={StaticResource Conv.Visible}}">
+          <c:SectionHeader Text="{Binding S[srvadmin.host.share]}" />
+          <TextBlock Text="{Binding S[srvadmin.host.share_caption]}" Style="{StaticResource Note}" />
+          <TextBlock Text="{Binding S[srvadmin.host.share_none]}" Style="{StaticResource Note}" Visibility="{Binding NoShares, Converter={StaticResource Conv.Visible}}" />
+          <ItemsControl ItemsSource="{Binding Shares}" Focusable="False" input:FocusNav.IsGroup="True" Margin="0,8,0,0"
+                        Visibility="{Binding HasShares, Converter={StaticResource Conv.Visible}}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <c:SettingsRow Label="{Binding Title}" Caption="{Binding Detail}" Kind="Plain"
+                               Icon="{Binding Icon, Converter={StaticResource Conv.Icon}}" Command="{Binding Command}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <!-- the router (SERVER.md §7.1): opened by itself, or why not and the port to forward; carrier-grade NAT said plainly -->
+          <TextBlock Text="{Binding UpnpLine}" Visibility="{Binding UpnpLine, Converter={StaticResource Conv.Visible}}">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding UpnpWarns}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Warn}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </StackPanel>
+        <TextBlock Text="{Binding S[srvadmin.host.firewall_note]}" Style="{StaticResource Note}" />
+        <c:SettingsRow Label="{Binding S[srvadmin.firewall.row]}" Icon="{StaticResource Icon.Shield}" Margin="0,12,0,0"
+                       Command="{Binding FirewallCommand}" Caption="{Binding S[srvadmin.firewall.caption]}" />
+        <c:SettingsRow Label="{Binding S[srvadmin.host.folder]}" Kind="Chevron" Icon="{StaticResource Icon.Folder}"
+                       Command="{Binding FolderCommand}" Caption="{Binding S[srvadmin.host.folder_row_caption]}" />
+      </StackPanel>
+    </c:SmoothScrollViewer>
+  </Grid>
+</UserControl>

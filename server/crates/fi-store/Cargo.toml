@@ -1,0 +1,25 @@
+# The game store of forzamp-server (OD-254, docs/server/od254/DESIGN.md §7; SERVER.md §3, §12):
+# `game.sqlite`, one shared file for every player of the server, every per-player row keyed by
+# the player's XUID. One writer thread owns the write connection (each write one BEGIN IMMEDIATE
+# transaction); a small pool of read-only connections serves the reads. No other file is ever
+# ATTACHed. Formerly fi-worlddb (OD-254 M2 S1).
+[package]
+name = "fi-store"
+version = "0.0.0"
+description = "ForzaMP server game store: game.sqlite, shared by every player and keyed by XUID (SQLite, one writer thread, read-only pool)."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The bundled SQLite (the same pin as fi-registry and beholder): no system library.
+rusqlite = { version = "=0.39.0", features = ["bundled", "backup"] }
+# The reply channel of a queued job (`oneshot`; no runtime needed, the same pin as fi-node).
+tokio = { version = "=1.53.3", default-features = false, features = ["sync"] }
+# Opens, purges and refusals: counts and reasons only, never a row value.
+tracing = "=0.1.44"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

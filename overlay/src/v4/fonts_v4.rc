@@ -1,0 +1,5 @@
+#include "fonts_v4.h"
+FI_V4_FONT_REGULAR RCDATA "..\\..\\third_party\\fonts\\Nunito-Regular.ttf"
+FI_V4_FONT_SEMIBOLD RCDATA "..\\..\\third_party\\fonts\\Nunito-SemiBold.ttf"
+FI_V4_FONT_BOLD RCDATA "..\\..\\third_party\\fonts\\Nunito-Bold.ttf"
+FI_V4_FONT_EXTRABOLD RCDATA "..\\..\\third_party\\fonts\\Nunito-ExtraBold.ttf"

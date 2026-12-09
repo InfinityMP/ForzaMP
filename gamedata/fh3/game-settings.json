@@ -1,0 +1,51 @@
+{
+ "AuctionHouseFeatureSettings": {
+  "TickIntervalInSeconds": 30
+ },
+ "CardsFeatureSettings": {
+  "TokensEnabledForPacks": false
+ },
+ "DrivatarFeatureSettings": {
+  "LineUpCreditsBonusPercentThresholds": [],
+  "LineUpFansBonusPercentThresholds": [],
+  "LineUpXPBonusPercentThresholds": [],
+  "MaximumLiveriesPerRace": 0
+ },
+ "EconomyFeatureSettings": {
+  "BaseFanAmount": 20000,
+  "CreditDestinationBonus": 30000,
+  "CreditDestinationFalloff": 2000,
+  "CreditPerKm": 930,
+  "FansPerKm": 586,
+  "MinimumFinishPosition": 0,
+  "MinimumFinishlineXp": 0,
+  "PromoBonusScale": 1.0,
+  "RandomFansTolerancePercent": 1.0,
+  "SubmitXpFrequencyMs": 300000,
+  "TokensEnabled": false,
+  "TombolaPrizeScale": 1.0,
+  "XpPerKmOffline": 750,
+  "XpPerKmOnline": 640,
+  "allCarDiscount": {},
+  "allPartsDiscount": {},
+  "carDiscounts": [],
+  "carPartsDiscounts": [],
+  "makeDiscounts": [],
+  "makePartsDiscounts": []
+ },
+ "GlobalFeatureSettings": {
+  "IsGrooveMusicEnabled": false
+ },
+ "MultiplayerFeatureSettings": {
+  "KillHardwareOnChatFailure": false,
+  "PlayerThrottlePercentage": 50000,
+  "RoundTripTimeThreshold": 0
+ },
+ "ScoreboardFeatureSettings": {
+  "MaximumReplayFileSize": 1048576
+ },
+ "TelemetryFeatureSettings": {
+  "CellPriority": 0,
+  "PlayerHeartbeatIntervalInSeconds": 60
+ }
+}

@@ -1,0 +1,20 @@
+# Private tests of fi-registry (OD-253 B1): the package lives in
+# apps/forzamp-horizon/server/crates/fi-registry; its tests and synthetic fixtures stay here.
+[package]
+name = "fi-registry-tests"
+version = "0.0.0"
+description = "Private tests of fi-registry."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-registry = { path = "../../server/crates/fi-registry" }
+fi-protocol = { path = "../../server/crates/fi-protocol" }
+serde_json = { version = "=1.0.154" }
+# Writes a schema-v3 file by hand for the v3 → v4 migration test (the server's one pin).
+rusqlite = { version = "=0.39.0", features = ["bundled"] }
+
+[lints.rust]
+unsafe_code = "forbid"

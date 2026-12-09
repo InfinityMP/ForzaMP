@@ -1,0 +1,14 @@
+--- a/shared/adapters/azimuth.c
++++ b/shared/adapters/azimuth.c
+@@ -258,6 +258,11 @@ static void *on_map_game(void *output, const void *folder, const void *package,
+         if (title == FH3_TITLE_ID) {
+             if (!fh3_initialize(title, mapped ? game : NULL, game_path, mod_directory))
+                 notify_refusal();
++            /* ExtraOptions.ForzaMP (the FH3 list W2): the hook starts here as for FM5, whether or not
++               fh3_initialize applied its options (all-or-nothing); fi_eo_game_mapped refuses an image it has no profile row for
++               (only the 4.0 hook has FH3's). */
++            if (mapped)
++                fi_eo_game_mapped(game, mod_instance);
+         } else
+ #endif
+         if (fi_hook_title(title)) {

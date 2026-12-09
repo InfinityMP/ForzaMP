@@ -1,0 +1,23 @@
+# Private tests of fi-peerdata (OD-253, docs/server/od253/VALIDATORS.md): one synthetic regression
+# case per gap of T-S2 §3/§7, built in code (no game file), and an opt-in golden check of real files
+# from FI_REAL_PEERDATA_DIR (skipped when unset; the files never enter Git).
+[package]
+name = "fi-peerdata-tests"
+version = "0.0.0"
+description = "Private tests and synthetic fixtures of fi-peerdata."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-peerdata = { path = "../../server/crates/fi-peerdata" }
+# Synthetic zlib sections and containers, and the golden check's inflate.
+miniz_oxide = { version = "=0.9.1" }
+# Synthetic PNG thumbnails (CR-S138): encoded with the same decoder crate, and raw chunks.
+crc32fast = { version = "=1.5.2" }
+png = { version = "=0.18.1", default-features = false }
+serde_json = { version = "=1.0.154" }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,278 @@
+<UserControl x:Class="ForzaMP.App.Views.Settings.ServerAdminPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:ForzaMP.App.Controls"
+             xmlns:input="clr-namespace:ForzaMP.App.Input"
+             Focusable="False">
+  <!-- DataContext: ServerAdminViewModel. The Settings page's pattern: the server's pages at the left, the chosen one at
+       the right (Overview, Players, Reports, Settings, Privacy, Logs, Backups). -->
+  <UserControl.Resources>
+    <Style x:Key="Note" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+      <Setter Property="Margin" Value="20,16,20,0" />
+    </Style>
+    <Style x:Key="Line" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+      <Setter Property="FontSize" Value="26" />
+      <Setter Property="LineHeight" Value="37" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+      <Setter Property="Margin" Value="20,10,20,0" />
+    </Style>
+    <Style x:Key="ToneDot" TargetType="Ellipse">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="Margin" Value="0,0,16,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Fill" Value="{DynamicResource Brush.TextFaint}" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Tone}" Value="good">
+          <Setter Property="Fill" Value="{DynamicResource Brush.Good}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Tone}" Value="warn">
+          <Setter Property="Fill" Value="{DynamicResource Brush.Warn}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Tone}" Value="bad">
+          <Setter Property="Fill" Value="{DynamicResource Brush.Bad}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Tone}" Value="busy">
+          <Setter Property="Fill" Value="{DynamicResource Brush.Accent}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <DataTemplate x:Key="ItemRow">
+      <c:SettingsRow Label="{Binding Title}" Caption="{Binding Detail}" Value="{Binding Value}" Kind="Chevron"
+                     Icon="{Binding Icon, Converter={StaticResource Conv.Icon}}" Command="{Binding Command}">
+        <Ellipse Style="{StaticResource ToneDot}" />
+      </c:SettingsRow>
+    </DataTemplate>
+    <!-- an action that happens in place (Copy): a plain row, no chevron (DESIGN §15) -->
+    <DataTemplate x:Key="PlainRow">
+      <c:SettingsRow Label="{Binding Title}" Caption="{Binding Detail}" Value="{Binding Value}" Kind="Plain"
+                     Icon="{Binding Icon, Converter={StaticResource Conv.Icon}}" Command="{Binding Command}" />
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <c:PageHeader Title="{Binding Title}" Icon="{StaticResource Icon.Server}">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Ellipse Style="{StaticResource ToneDot}" />
+        <TextBlock Text="{Binding StateText}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" />
+      </StackPanel>
+    </c:PageHeader>
+
+    <Grid Grid.Row="1" Margin="{StaticResource Metric.PageMargin}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="440" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <c:CategoryList ItemsSource="{Binding Categories}" SelectedItem="{Binding Category, Mode=TwoWay}" Margin="20,0,0,0" input:FocusNav.IsColumn="True" />
+      <Border Grid.Column="1" Width="1.5" Margin="0,22,0,0" Background="{DynamicResource Brush.Rule}" />
+
+      <c:SmoothScrollViewer Grid.Column="2" Padding="62,0,60,60" EdgePadding="90" input:FocusNav.IsGroup="True" input:FocusNav.IsColumn="True">
+        <StackPanel>
+          <Grid>
+            <!-- ═════════ Overview ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=overview'}">
+              <Border Style="{StaticResource Card}" Margin="0,38,0,0" Padding="30,24">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <c:Icon Data="{Binding Icon, Converter={StaticResource Conv.Icon}}" Width="56" Height="56" StrokeThickness="1.8" VerticalAlignment="Top" Margin="0,4,26,0" />
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Heading}" />
+                    <TextBlock Text="{Binding Address}" Style="{StaticResource Text.Caption}" />
+                    <TextBlock Text="{Binding PlayersLine}" Style="{StaticResource Text.Value}" Margin="0,10,0,0"
+                               Visibility="{Binding PlayersLine, Converter={StaticResource Conv.Visible}}" />
+                    <TextBlock Text="{Binding VersionLine}" Style="{StaticResource Text.Caption}" Margin="0,6,0,0"
+                               Visibility="{Binding VersionLine, Converter={StaticResource Conv.Visible}}" />
+                    <TextBlock Text="{Binding ViewNote}" Style="{StaticResource Text.Caption}" Foreground="{DynamicResource Brush.Warn}" Margin="0,6,0,0"
+                               Visibility="{Binding ViewNote, Converter={StaticResource Conv.Visible}}" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <StackPanel Orientation="Horizontal" Margin="20,14,20,0" Visibility="{Binding PlainHttp, Converter={StaticResource Conv.Visible}}">
+                <c:Icon Data="{StaticResource Icon.Warning}" Width="30" Height="30" Foreground="{DynamicResource Brush.Warn}" VerticalAlignment="Top" Margin="0,0,12,0" />
+                <TextBlock Text="{Binding S[srvadmin.ov.plain_http]}" Style="{StaticResource Text.Caption}" Foreground="{DynamicResource Brush.Warn}" MaxWidth="1000" />
+              </StackPanel>
+              <c:SettingsRow Label="{Binding S[srvadmin.host.start]}" Icon="{StaticResource Icon.Play}" Margin="0,14,0,0" Command="{Binding StartCommand}"
+                             Caption="{Binding S[srvadmin.ov.start_caption]}" Visibility="{Binding CanStart, Converter={StaticResource Conv.Visible}}" />
+
+              <StackPanel Visibility="{Binding HasStatus, Converter={StaticResource Conv.Visible}}">
+                <c:SectionHeader Text="{Binding S[srvadmin.ov.network]}" />
+                <TextBlock Text="{Binding PortsLine}" Style="{StaticResource Line}" />
+                <TextBlock Text="{Binding UpnpLine}" Style="{StaticResource Line}" />
+                <TextBlock Text="{Binding ExternalLine}" Style="{StaticResource Line}" Visibility="{Binding ExternalLine, Converter={StaticResource Conv.Visible}}" />
+                <TextBlock Text="{Binding GamesLine}" Style="{StaticResource Line}" />
+              </StackPanel>
+
+              <StackPanel Visibility="{Binding HasShares, Converter={StaticResource Conv.Visible}}">
+                <c:SectionHeader Text="{Binding S[srvadmin.ov.share]}" />
+                <TextBlock Text="{Binding S[srvadmin.ov.share_caption]}" Style="{StaticResource Note}" />
+                <ItemsControl ItemsSource="{Binding Shares}" ItemTemplate="{StaticResource PlainRow}" Focusable="False" input:FocusNav.IsGroup="True" Margin="0,8,0,0" />
+              </StackPanel>
+
+              <c:SectionHeader Text="{Binding S[srvadmin.ov.reach]}" />
+              <TextBlock Text="{Binding ReachLine}" Style="{StaticResource Line}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.ov.test]}" Icon="{StaticResource Icon.Signal}" Margin="0,8,0,0" Command="{Binding TestCommand}"
+                             Caption="{Binding S[srvadmin.ov.test_caption]}" />
+
+              <StackPanel Visibility="{Binding HasStatus, Converter={StaticResource Conv.Visible}}">
+                <c:SectionHeader Text="{Binding S[srvadmin.ov.data_title]}" />
+                <TextBlock Text="{Binding DataLine}" Style="{StaticResource Line}" />
+                <TextBlock Text="{Binding FolderLine}" Style="{StaticResource Note}" TextWrapping="Wrap" Visibility="{Binding FolderLine, Converter={StaticResource Conv.Visible}}" />
+              </StackPanel>
+
+              <c:SectionHeader Text="{Binding S[srvadmin.ov.actions]}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.firewall.row]}" Icon="{StaticResource Icon.Shield}" Margin="0,8,0,0" Command="{Binding FirewallCommand}"
+                             Caption="{Binding S[srvadmin.firewall.caption]}" Visibility="{Binding IsLocal, Converter={StaticResource Conv.Visible}}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.restart.row]}" Icon="{StaticResource Icon.Refresh}" Command="{Binding RestartCommand}" Caption="{Binding S[srvadmin.restart.caption]}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.stop.row]}" Icon="{StaticResource Icon.Stop}" IsDestructive="True" Command="{Binding StopCommand}" Caption="{Binding S[srvadmin.stop.caption]}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.remove.row]}" Icon="{StaticResource Icon.Trash}" IsDestructive="True" Command="{Binding RemoveCommand}"
+                             Caption="{Binding S[srvadmin.remove.caption]}" Visibility="{Binding View.Removable, Converter={StaticResource Conv.Visible}}" />
+            </StackPanel>
+
+            <!-- ═════════ Players ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=players'}">
+              <c:SectionHeader Text="{Binding S[srvadmin.players.online]}" />
+              <TextBlock Text="{Binding S[srvadmin.players.none]}" Style="{StaticResource Note}" Visibility="{Binding NoPlayers, Converter={StaticResource Conv.Visible}}" />
+              <ItemsControl ItemsSource="{Binding Players}" ItemTemplate="{StaticResource ItemRow}" Focusable="False" input:FocusNav.IsGroup="True" Margin="0,8,0,0" />
+              <c:SectionHeader Text="{Binding S[srvadmin.players.other]}" />
+              <Grid Margin="0,22,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox Text="{Binding OtherName, UpdateSourceTrigger=PropertyChanged}" MaxLength="15" Height="76" FontSize="28" VerticalContentAlignment="Center"
+                         input:TextEntry.Title="{Binding S[srvadmin.players.other_title]}" input:TextEntry.Charset="Gamertag"
+                         input:TextEntry.Placeholder="{Binding S[srvadmin.players.other_hint]}" />
+                <c:ConsoleButton Grid.Column="1" Content="{Binding S[srvadmin.players.choose]}" Command="{Binding OtherNameCommand}" Height="76" MinWidth="0" Padding="30,0" Margin="16,0,0,0" />
+              </Grid>
+              <StackPanel Visibility="{Binding HasBans, Converter={StaticResource Conv.Visible}}">
+                <c:SectionHeader Text="{Binding S[srvadmin.bans.title]}" />
+                <ItemsControl ItemsSource="{Binding Bans}" ItemTemplate="{StaticResource ItemRow}" Focusable="False" input:FocusNav.IsGroup="True" Margin="0,8,0,0" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- ═════════ Reports ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=reports'}">
+              <c:SectionHeader Text="{Binding S[srvadmin.page.reports]}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.reports.show]}" Kind="Chevron" Value="{Binding ReportStateName}" Icon="{StaticResource Icon.Search}" Margin="0,8,0,0"
+                             Command="{Binding ReportStateCommand}" />
+              <TextBlock Text="{Binding S[srvadmin.reports.none]}" Style="{StaticResource Note}" Visibility="{Binding NoReports, Converter={StaticResource Conv.Visible}}" />
+              <ItemsControl ItemsSource="{Binding Reports}" ItemTemplate="{StaticResource ItemRow}" Focusable="False" input:FocusNav.IsGroup="True" Margin="0,8,0,0" />
+              <TextBlock Text="{Binding S[srvadmin.reports.caption]}" Style="{StaticResource Note}" />
+            </StackPanel>
+
+            <!-- ═════════ Settings (applied live) ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=settings'}">
+              <StackPanel Visibility="{Binding HasSettings, Converter={StaticResource Conv.Visible}}">
+                <c:SectionHeader Text="{Binding S[srvadmin.settings.name]}" />
+                <Grid Margin="0,22,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBox Text="{Binding NameText, UpdateSourceTrigger=PropertyChanged}" MaxLength="48" Height="76" FontSize="28" VerticalContentAlignment="Center"
+                           input:TextEntry.Title="{Binding S[srvadmin.settings.name]}" />
+                  <c:ConsoleButton Grid.Column="1" Content="{Binding S[srvadmin.settings.save]}" Command="{Binding SaveNameCommand}" Height="76" MinWidth="0" Padding="30,0" Margin="16,0,0,0" />
+                </Grid>
+                <TextBlock Text="{Binding S[srvadmin.settings.name_caption]}" Style="{StaticResource Note}" />
+                <c:SectionHeader Text="{Binding S[srvadmin.settings.players]}" />
+                <c:ConsoleSlider Label="{Binding S[srvadmin.settings.capacity]}" Value="{Binding Capacity, Mode=TwoWay}" Minimum="1" Maximum="64" SmallChange="1" Unit="" Margin="0,8,0,0" />
+                <TextBlock Text="{Binding S[srvadmin.settings.capacity_caption]}" Style="{StaticResource Note}" />
+                <c:SectionHeader Text="{Binding S[srvadmin.settings.finding]}" />
+                <c:SettingsRow Label="{Binding S[srvadmin.settings.lan]}" Kind="Toggle" IsOn="{Binding LanDiscovery, Mode=TwoWay}" Margin="0,8,0,0"
+                               Caption="{Binding S[srvadmin.settings.lan_caption]}" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- ═════════ Privacy ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=privacy'}">
+              <c:SectionHeader Text="{Binding S[srvadmin.privacy.title]}" />
+              <TextBlock Text="{Binding PrivacyCaption}" Style="{StaticResource Note}" />
+              <StackPanel Orientation="Horizontal" Margin="20,14,20,0">
+                <c:Icon Data="{StaticResource Icon.Warning}" Width="30" Height="30" Foreground="{DynamicResource Brush.Warn}" VerticalAlignment="Top" Margin="0,0,12,0" />
+                <TextBlock Text="{Binding S[srvadmin.privacy.warning]}" Style="{StaticResource Text.Caption}" Foreground="{DynamicResource Brush.Warn}" MaxWidth="1000" />
+              </StackPanel>
+              <TextBox Text="{Binding PrivacyText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" Height="460" FontSize="24"
+                       VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,18,0,0" MaxLength="65536"
+                       input:TextEntry.Title="{Binding S[srvadmin.privacy.title]}" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0" input:FocusNav.IsGroup="True">
+                <c:ConsoleButton Kind="Secondary" Content="{Binding S[srvadmin.privacy.reset]}" Command="{Binding ResetPrivacyCommand}" Height="72" Padding="28,0" Margin="0,0,16,0" />
+                <c:ConsoleButton Kind="Primary" Content="{Binding S[srvadmin.privacy.save]}" Command="{Binding SavePrivacyCommand}" Height="72" Padding="28,0" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- ═════════ Logs (live) ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=logs'}">
+              <c:SectionHeader Text="{Binding S[srvadmin.page.logs]}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.logs.follow_row]}" Kind="Toggle" IsOn="{Binding LogsFollowing, Mode=TwoWay}" Margin="0,8,0,0" Caption="{Binding LogsState}" />
+              <Border Style="{StaticResource Card}" Margin="0,16,0,0" Padding="22,16">
+                <ItemsControl ItemsSource="{Binding Logs}" Focusable="False">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Grid Margin="0,2">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="120" />
+                          <ColumnDefinition Width="100" />
+                          <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Time}" Style="{StaticResource Text.Small}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Level}" FontSize="21" FontWeight="Bold">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Small}">
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Tone}" Value="bad">
+                                  <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tone}" Value="warn">
+                                  <Setter Property="Foreground" Value="{DynamicResource Brush.Warn}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Tone}" Value="plain">
+                                  <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Grid.Column="2" Text="{Binding Text}" Style="{StaticResource Text.Caption}" FontSize="21" LineHeight="29" TextWrapping="Wrap" Foreground="{DynamicResource Brush.Text}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+            </StackPanel>
+
+            <!-- ═════════ Backups ═════════ -->
+            <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=backups'}">
+              <c:SectionHeader Text="{Binding S[srvadmin.page.backups]}" />
+              <c:SettingsRow Label="{Binding S[srvadmin.backups.create]}" Icon="{StaticResource Icon.Plus}" Margin="0,8,0,0" Command="{Binding CreateBackupCommand}"
+                             Caption="{Binding S[srvadmin.backups.create_caption]}" />
+              <TextBlock Text="{Binding S[srvadmin.backups.none]}" Style="{StaticResource Note}" Visibility="{Binding NoBackups, Converter={StaticResource Conv.Visible}}" />
+              <ItemsControl ItemsSource="{Binding Backups}" ItemTemplate="{StaticResource ItemRow}" Focusable="False" input:FocusNav.IsGroup="True" Margin="0,8,0,0" />
+              <TextBlock Text="{Binding S[srvadmin.backups.caption]}" Style="{StaticResource Note}" />
+            </StackPanel>
+          </Grid>
+
+          <!-- what the last action did, under every page -->
+          <TextBlock Text="{Binding Note}" Visibility="{Binding Note, Converter={StaticResource Conv.Visible}}" TextWrapping="Wrap">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding NoteIsError}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </StackPanel>
+      </c:SmoothScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>

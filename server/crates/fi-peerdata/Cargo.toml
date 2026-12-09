@@ -1,0 +1,29 @@
+# The bounded structure checks of the blobs one player uploads and the server hands to other
+# players' games: car liveries (OnlineProfile.UpdateLivery), vinyl groups, tunes and thumbnails. No database and no I/O but the game data directory (the shape ids
+# and the car catalog), so the local server and the fuzz targets run the very same checks (the
+# production routes do not call it).
+[package]
+name = "fi-peerdata"
+version = "0.0.0"
+description = "ForzaMP bounded structure checks of uploaded liveries before other players' games read them."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# FI_GAME_DATA_DIR: fh2/livery-shapes.json (the ids a layer may name).
+fi-gamedata = { path = "../fi-gamedata" }
+# The car catalog (a design's own car must be one).
+fi-gamedb = { path = "../fi-gamedb" }
+# The livery container's zlib chunks, inflated within a cap (pure Rust, forbid(unsafe_code)).
+miniz_oxide = "=0.9.1"
+# Livery thumbnails: the IHDR's CRC before decoding, then the pure-Rust PNG decode and the
+# re-encode (CR-S138; the pins of the monorepo's lock).
+crc32fast = "=1.5.2"
+png = { version = "=0.18.1", default-features = false }
+serde_json = "=1.0.154"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

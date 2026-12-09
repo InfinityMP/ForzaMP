@@ -1,0 +1,21 @@
+# Private tests of fi-xtsw (T-1115 flip, OD-247): the package lives in
+# apps/forzamp-horizon/server/crates/fi-xtsw; its tests, fixtures and examples stay in this repository.
+[package]
+name = "fi-xtsw-tests"
+version = "0.0.0"
+description = "Private tests of fi-xtsw."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-xtsw = { path = "../../server/crates/fi-xtsw" }
+base64 = { version = "=0.22.1" }
+fi-gamedata = { path = "../../server/crates/fi-gamedata" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154" }
+thiserror = { version = "=2.0.21" }
+
+[lints.rust]
+unsafe_code = "forbid"

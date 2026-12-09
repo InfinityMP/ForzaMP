@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The full-screen, controller-first shell. It renders what ForzaMP.Core decides. WPF so the
+       launcher also runs under Wine/Proton on the Steam Deck (as ForzaMP Launcher does). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>ForzaMP.App</RootNamespace>
+    <AssemblyName>forzamp</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="Exists('Assets\forzamp.ico')">Assets\forzamp.ico</ApplicationIcon>
+    <!-- WPF0001: ThemeMode (Fluent) is still marked experimental in .NET 10. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <!-- Only the launcher's own languages (Core/Locales.cs): .NET's and WPF's satellite assemblies for every other
+         culture stay out of the single file. Exception messages keep their text (no resource keys in their place). -->
+    <SatelliteResourceLanguages>en;pt-BR</SatelliteResourceLanguages>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ForzaMP.Core\ForzaMP.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Art, the icon and the Nunito font (OFL) are resources inside the exe, so nothing goes missing
+       on Windows or under Wine/Proton; a 256 px icon is also copied next to it for Linux shortcuts. -->
+  <ItemGroup>
+    <Resource Include="Assets\**\*.png;Assets\**\*.jpg;Assets\**\*.ico;Assets\Fonts\*.ttf" />
+    <Content Include="Assets\forzamp-256.png" Link="forzamp-launcher.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('Assets\forzamp-256.png')" />
+    <!-- Nunito, and the CJK fallback fonts (Noto Sans JP, KR, SC, TC: subsets made by tools/make-cjk-fonts.py), each with its OFL text -->
+    <Content Include="Assets\Fonts\*-LICENSE.txt" Link="licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="i18n\*.json" Link="i18n\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

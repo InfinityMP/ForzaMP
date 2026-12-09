@@ -1,0 +1,31 @@
+target/
+bin/
+!**/src/bin/
+obj/
+*.user
+.vs/
+*.dll
+*.exe
+*.pdb
+*.zip
+*.sqlite
+*.sqlite-*
+.env*
+!.env.example
+
+# secrets: never committed
+itchiokey
+launcher/itchiokey
+*.key
+
+# internal notes: local only, never committed
+/docs/
+/launcher/docs/
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+HANDOFF*
+
+__pycache__/
+*.pyc

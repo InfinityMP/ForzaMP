@@ -1,0 +1,55 @@
+<UserControl x:Class="ForzaMP.App.Controls.HintBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:ForzaMP.App.Controls"
+             xmlns:input="clr-namespace:ForzaMP.App.Input"
+             x:Name="Self" Height="{StaticResource Metric.HintBarHeight}" Focusable="False" VerticalAlignment="Bottom">
+  <!-- DataContext: ShellViewModel. The hints are buttons for the mouse and touch, never focus stops.
+       The page's bar spans the stage. A panel from the side (friends, the file picker) covers it and carries its own
+       (InPanel): no input picture, the rule and the hints inside the panel's margins, a little smaller. Hints that
+       do not fit (a long language, six of them) shrink together rather than run out of the bar. -->
+  <Grid>
+    <Border x:Name="Rule" Height="1.5" VerticalAlignment="Top" Margin="{StaticResource Metric.PageMargin}" Background="{DynamicResource Brush.Rule}"
+            Visibility="{Binding ShowTopBar, Converter={StaticResource Conv.Visible}, ConverterParameter=!}" />
+    <Grid x:Name="Row" Margin="98,0,88,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <!-- what is in the player's hands: a generic gamepad (with a green "connected" dot on its corner, as an
+           avatar's presence dot, when one is plugged in or paired), else a keyboard -->
+      <Grid x:Name="InputPicture" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,40,0">
+        <Grid x:Name="Pad" Visibility="{Binding InputKind, Converter={StaticResource Conv.Visible}, ConverterParameter='=Gamepad'}">
+          <c:Icon Data="{StaticResource IconFill.Gamepad}" Filled="True" Width="66" Height="66" Foreground="{DynamicResource Brush.Glyph}" />
+          <Ellipse Width="22" Height="22" Fill="{DynamicResource Brush.Good}" Stroke="{DynamicResource Brush.Background}" StrokeThickness="4"
+                   HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-6,4"
+                   Visibility="{Binding GamepadConnected, Converter={StaticResource Conv.Visible}}" />
+        </Grid>
+        <c:Icon x:Name="Keys" Data="{StaticResource Icon.Keyboard}" Width="62" Height="62" StrokeThickness="1.8"
+                Foreground="{DynamicResource Brush.Glyph}" Visibility="{Binding InputKind, Converter={StaticResource Conv.Visible}, ConverterParameter='!=Gamepad'}" />
+      </Grid>
+
+      <Viewbox x:Name="HintsBox" Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Right" VerticalAlignment="Center">
+      <ItemsControl x:Name="HintItems" ItemsSource="{Binding Hints}" Focusable="False">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Button Style="{StaticResource ChromeButton}" Padding="14,10" Margin="6,0,0,0" Click="OnHint">
+              <StackPanel Orientation="Horizontal">
+                <c:HintGlyph Button="{Binding Button}" VerticalAlignment="Center"
+                             Input="{Binding DataContext.InputKind, ElementName=Self}"
+                             Fill="{DynamicResource Brush.Glyph}" Ink="{DynamicResource Brush.OnGlyph}" />
+                <TextBlock Text="{Binding Label}" Style="{StaticResource Text.Base}" FontSize="34" Margin="14,0,0,2" />
+              </StackPanel>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      </Viewbox>
+    </Grid>
+  </Grid>
+</UserControl>

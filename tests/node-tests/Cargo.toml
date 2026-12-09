@@ -1,0 +1,48 @@
+# Private tests of fi-node's game plane (OD-254 M1, docs/server/od254/M1-GAME.md): the router of
+# fi-lobby with the game plane as its fallback, driven in process (tower) over a synthetic
+# registry, real game sessions made through `POST /seat/v1/sessions`, a temporary game.sqlite and
+# made-up ghosts and designs (synthetic gamertags and bytes, never a game file).
+# (The differential comparisons with production's fi-surfaces builders ran until fork faf9df8.)
+[package]
+name = "fi-node-tests"
+version = "0.0.0"
+description = "Private tests of fi-node's game plane."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
+base64 = { version = "=0.22.1" }
+fi-auth = { path = "../../server/crates/fi-auth" }
+fi-domain = { path = "../../server/crates/fi-domain" }
+# The built-in drivatars' test (OD-254): a game data folder with the table of a synthetic
+# DefaultCache.bin, made by the builder.
+fi-gamedata = { path = "../../server/crates/fi-gamedata" }
+fi-gamedata-build = { path = "../../server/crates/fi-gamedata-build" }
+fi-gamedata-build-tests = { path = "../fi-gamedata-build-tests" }
+# The catalog the game plane loaded (this month's Monthly Rivals events).
+fi-gamedb = { path = "../../server/crates/fi-gamedb" }
+fi-lobby = { path = "../../server/services/lobby" }
+fi-node = { path = "../../server/services/node" }
+fi-peerdata = { path = "../../server/crates/fi-peerdata" }
+# Synthetic ghosts, livery containers and PNG thumbnails.
+fi-peerdata-tests = { path = "../fi-peerdata-tests" }
+fi-protocol = { path = "../../server/crates/fi-protocol" }
+# The access-log middleware (a held long-poll is not a slow request).
+fi-runtime = { path = "../../server/crates/fi-runtime" }
+fi-registry = { path = "../../server/crates/fi-registry" }
+fi-store = { path = "../../server/crates/fi-store" }
+fi-xtsw = { path = "../../server/crates/fi-xtsw" }
+http-body-util = { version = "=0.1.5" }
+rusqlite = { version = "=0.39.0", features = ["bundled"] }
+serde_json = { version = "=1.0.154" }
+tempfile = { version = "=3.27.0" }
+tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+tower = { version = "=0.5.3", features = ["util"] }
+tracing = "=0.1.44"
+uuid = { version = "=1.28.0" }
+
+[lints.rust]
+unsafe_code = "forbid"

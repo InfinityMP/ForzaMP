@@ -1,0 +1,83 @@
+--- a/fh3/fh3.c
++++ b/fh3/fh3.c
+@@ -3394,12 +3394,10 @@ int fh3_initialize(unsigned title_id, unsigned char *game, const wchar_t *execut
+         !executable || !verify_file(executable))
+         return rejected("REFUSED: unsupported or modified FH3 executable; only the unmodified "
+                         "1.0.125.0 build is supported. No FH3 patches applied.");
+-    if (!option(L"Global", L"Enabled", 1)) {
+-        status_set("OK: FH3 Extra Options disabled in FH3_ExtraOptions.ini.");
+-        log_append(status_get());
+-        log_append("\r\n");
+-        return 1;
+-    }
++    /* ExtraOptions.ForzaMP (OD-126, as patch 0002 does for FH2): ExtraOptions is always on, so Global.Enabled is 1 whatever
++       FH3_ExtraOptions.ini says, and the privilege answers below always reach the game the hook takes online. */
++    if (!option(L"Global", L"Enabled", 1))
++        log_append("FORZAMP: Global.Enabled stays 1; the ini asked otherwise and was overridden.\r\n");
+     image = game;
+     fh3_text_init(directory, game_language_code);
+     int load_mods = option(L"Mods", L"Enabled", 1);
+@@ -3414,18 +3412,9 @@ int fh3_initialize(unsigned title_id, unsigned char *game, const wchar_t *execut
+         sites[count++] = (Site){0x1729355, 2, {0xff,0xc6}, {0x66,0x90}, 0};
+         log_append("INTRO: T10/Microsoft Studios startup video skipped; legal screen retained.\r\n");
+     }
+-    if (option(L"Content", L"OfflineVIP", 1)) {
+-        /* VIP license refresh: treat the membership license check as owned.
+-           The caller then stores Main/IsVip=true and sets gamer-flag bit 0
+-           while preserving the other flag bits. */
+-        sites[count++] = (Site){0x347ac3, 3, {0x0f,0xb6,0xf8}, {0x40,0xb7,0x01}, 0};
+-        /* Every native Main/IsVip read goes through the same one-byte getter;
+-           replace those calls with true. Profile load, UI badge, reward check. */
+-        sites[count++] = (Site){0x3c5b74, 5, {0xe8,0x37,0x3c,0xcf,0x00}, {0xb8,1,0,0,0}, 0};
+-        sites[count++] = (Site){0x9826c8, 5, {0xe8,0xe3,0x70,0x73,0x00}, {0xb8,1,0,0,0}, 0};
+-        sites[count++] = (Site){0x992770, 5, {0xe8,0x3b,0x70,0x72,0x00}, {0xb8,1,0,0,0}, 0};
+-        log_append("VIP: VIP license refresh and Main/IsVip reads forced on.\r\n");
+-    }
++    /* Content/OfflineVIP is removed (ExtraOptions.ForzaMP, as patch 0004 for FM5): VIP is the ForzaMP server's, and no
++       INI key can bring this block back (sites 0x347ac3, 0x3c5b74, 0x9826c8, 0x992770 are never written). */
++    log_append("VIP: the ForzaMP server's; Content/OfflineVIP does not exist in this build.\r\n");
+     autodrive_enabled = option(L"Vehicle", L"Autodrive", 1);
+     unlock_treasure_map = option(L"Content", L"UnlockTreasureMap", 0);
+     int car_menu = option(L"Vehicle", L"CarPartsInAnna", 1);
+@@ -3514,10 +3503,10 @@ int fh3_initialize(unsigned title_id, unsigned char *game, const wchar_t *execut
+             log_append("LIGHTS: hold D-pad Left/Right for 1 s for the indicators; a tap changes the "
+                       "radio station.\r\n");
+     }
+-    if (option(L"Content", L"UnlockHornAccelerator", 1)) {
+-        count += horn_prepare(sites + count);
+-        log_append("HORN ACCELERATOR: add-on reported owned and shown as purchased in Extras.\r\n");
+-    }
++    /* ExtraOptions.ForzaMP: Content/UnlockHornAccelerator (a DLC) is the ForzaMP server's, always off, as patch 0002 does
++       for FH2's UnlockDLC: the licensed content comes from the profile. The key is not read and horn_prepare never runs. */
++    (void)horn_prepare;
++    log_append("FORZAMP: UnlockHornAccelerator is the ForzaMP server's: off, whatever FH3_ExtraOptions.ini says.\r\n");
+     if (unlock_treasure_map)
+         log_append("TREASURE MAP: unlocks once per world after it has loaded.\r\n");
+     int anna_used = 0;
+@@ -3607,7 +3596,11 @@ int fh3_initialize(unsigned title_id, unsigned char *game, const wchar_t *execut
+         static const unsigned opens[] = {0x1a50293, 0x1a562f8};
+         count += redirect_calls(sites + count, SQLITE_OPEN_THUNK, SQLITE_OPEN, opens, 2, open_database);
+     }
+-    if (option(L"Compatibility", L"DisableParentalLocks", 1)) {
++    /* ExtraOptions.ForzaMP: DisableParentalLocks is always on (the ForzaMP online layer needs these answers; the hook writes
++       no privilege patch of its own), whatever FH3_ExtraOptions.ini says. */
++    if (!option(L"Compatibility", L"DisableParentalLocks", 1))
++        log_append("FORZAMP: DisableParentalLocks stays 1; the ini asked otherwise and was overridden.\r\n");
++    {
+         /* As in FH2: the profile's two Xbox privilege refreshes ask the
+            console (CheckPrivilegeAsync) for multiplayer sessions (0xfe,
+            result at +0x5c) and user-created content (0xf7, +0x60); 6 blocks,
+@@ -3627,9 +3620,10 @@ int fh3_initialize(unsigned title_id, unsigned char *game, const wchar_t *execut
+         return rejected("REFUSED: FH3 patch bytes or page protections changed; no FH3 patches "
+                         "applied.");
+     if (load_mods) fh3_mods_configure(directory, executable);
+-    if (option(L"Compatibility", L"GenerateMissingSaveCommits", 1))
+-        azimuth_repair_title_markers((unsigned char *)GetModuleHandleW(NULL), FH3_TITLE_ID,
+-                                     log_append);
++    /* ExtraOptions.ForzaMP: Compatibility/GenerateMissingSaveCommits is the ForzaMP server's, always off, as patch 0001 does
++       for FH2: azimuth_repair_title_markers would promote torn revisions to valid ones, against the cloud saves (M11). The key
++       is not read; azimuth_repair_title_markers is never called for FH3. */
++    log_append("FORZAMP: GenerateMissingSaveCommits is the ForzaMP server's: off, whatever FH3_ExtraOptions.ini says.\r\n");
+     status_set("OK: FH3 Extra Options initialized (4CE1DFAB); FH2 and FM5 features inactive.");
+     log_append(status_get());
+     log_append("\r\n");

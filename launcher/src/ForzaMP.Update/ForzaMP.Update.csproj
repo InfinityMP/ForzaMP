@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What installs a downloaded launcher release: the plan the launcher hands over, the look at the
+       package's file list, the swap with its backup and rollback, and the helper's arguments and strings. Shared by ForzaMP.Core
+       (which stages the download and, when headless, installs in-process) and by updater.exe (ForzaMP.Updater).
+       No window, no HTTP, no package, no signature or hash check. AOT-clean, because the helper is published with Native AOT.
+       The design is ForzaMP Launcher's (ForzaMP.Update / ForzaMP.Updater). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>ForzaMP.Update</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ForzaMP.Core.Tests" />
+  </ItemGroup>
+
+</Project>

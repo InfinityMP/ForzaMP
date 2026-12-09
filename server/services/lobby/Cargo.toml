@@ -1,0 +1,41 @@
+# fi-lobby: the VM's HTTPS service of OD-253 local-first (SERVER_PLAN.md §1; SEAT_API.md,
+# LOBBY_API.md): MKWMP's seat API (profiles, PIN presences, friends with the ?since long-poll,
+# privacy consent, reports, status, thin seat sessions) over fi-registry, the lobby event
+# stream, player-hosted and Official Lobbies with join requests on the VM's 30 s clock, invite codes,
+# seats and relay grants (claims v2). The only persistent file is registry.sqlite (fi-registry);
+# everything lobby-shaped is memory and ends with the process (the boot epoch). No database server.
+[package]
+name = "fi-lobby"
+version = "0.1.0"
+description = "ForzaMP VM lobby service: the seat API (profiles, presence, friends, consent, reports), lobbies, join requests, seats and relay grants."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "matched-path", "tracing"] }
+# The accept loop (serve.rs): connection caps, header and body read deadlines.
+bytes = "=1.12.1"
+# The agents' Ed25519 signatures, the relay grant envelope, random and hashes.
+ed25519-dalek = "=3.0.0"
+fi-auth = { path = "../../crates/fi-auth" }
+# Game rules of the Official Lobbies' agents.
+fi-domain = { path = "../../crates/fi-domain" }
+fi-protocol = { path = "../../crates/fi-protocol" }
+fi-registry = { path = "../../crates/fi-registry" }
+fi-runtime = { path = "../../crates/fi-runtime" }
+http-body = "=1.1.0"
+hyper = { version = "=1.12.0", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+sha2 = "=0.11.1"
+tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+tracing = "=0.1.44"
+uuid = { version = "=1.28.0", features = ["v4"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

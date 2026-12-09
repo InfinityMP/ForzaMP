@@ -1,0 +1,156 @@
+<UserControl x:Class="ForzaMP.App.Views.HomePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:ForzaMP.App.Controls"
+             xmlns:input="clr-namespace:ForzaMP.App.Input"
+             Focusable="False">
+  <!-- DataContext: HomeViewModel. The title of the focused tile (centred above it by the code-behind), the
+       carousel (one card per game, then Friends and What's New; it scrolls sideways to the focused card), the
+       session's status with the server's (no server part while online is locked), the dock.
+       The top bar and the hint bar are the shell's. -->
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="76" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="1.1*" />
+    </Grid.RowDefinitions>
+
+    <!-- the title of the tile under the focus: follows the tile, hidden while the focus is elsewhere -->
+    <!-- TitleFade: the overlay animation fades the title in with the tile's focus ring (HomePage.SetOverlayMotion) -->
+    <Grid x:Name="TitleFade" IsHitTestVisible="False">
+      <StackPanel x:Name="TitleHost" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom" Opacity="0"
+                  IsHitTestVisible="False" DataContext="{Binding SelectedTile}">
+        <StackPanel.RenderTransform>
+          <TranslateTransform x:Name="TitleShift" />
+        </StackPanel.RenderTransform>
+        <c:Icon Data="{Binding IconKey, Converter={StaticResource Conv.Icon}}" Width="36" Height="36" Foreground="{DynamicResource Brush.Accent}" StrokeThickness="2.2" />
+        <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Accent}" FontSize="36" FontWeight="Regular" Margin="12,0,0,0" />
+      </StackPanel>
+    </Grid>
+
+    <c:SmoothScrollViewer x:Name="Carousel" Grid.Row="1" Style="{StaticResource Carousel}" ScrollChanged="OnCarouselScrolled">
+      <!-- centred; scaled down a little when the row is wider than the stage (a 16:10 screen, the wide Play tile
+           of overlay mode): HomePage.FitTiles. The room for the focus ring above and below is padding, inside the
+           scaled element: a layout transform clips what overflows it. -->
+      <ItemsControl x:Name="TilesHost" ItemsSource="{Binding Tiles}" Focusable="False" Margin="110,0" Padding="10,26" HorizontalAlignment="Center">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <c:Tile Title="{Binding Title}" Subtitle="{Binding Subtitle}" Badge="{Binding Badge}" Progress="{Binding Progress}"
+                    Seed="{Binding Seed}" Icon="{Binding IconKey, Converter={StaticResource Conv.Icon}}"
+                    Image="{Binding Image}" Width="{Binding Width}" IsLive="{Binding IsLive}" CloseCommand="{Binding LiveCloseCommand}"
+                    CloseLabel="{Binding DataContext.S[home.close_game], RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                    Command="{Binding Command}" GotFocus="OnTileFocus" LostFocus="OnTileBlur" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </c:SmoothScrollViewer>
+
+    <!-- the session's status (a click explains what blocks PLAY), then the server's -->
+    <StackPanel x:Name="StatusLine" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Button Style="{StaticResource ChromeButton}" Padding="18,10" Command="{Binding StatusCommand}">
+        <StackPanel Orientation="Horizontal">
+          <c:Spinner Width="30" Height="30" Margin="0,0,14,0" Visibility="{Binding IsWorking, Converter={StaticResource Conv.Visible}}" />
+          <Ellipse Width="16" Height="16" Margin="0,2,14,0" VerticalAlignment="Center"
+                   Visibility="{Binding IsSettled, Converter={StaticResource Conv.Visible}}">
+            <Ellipse.Style>
+              <Style TargetType="Ellipse">
+                <Setter Property="Fill" Value="{DynamicResource Brush.TextFaint}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="good">
+                    <Setter Property="Fill" Value="{DynamicResource Brush.Good}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="warn">
+                    <Setter Property="Fill" Value="{DynamicResource Brush.Warn}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="bad">
+                    <Setter Property="Fill" Value="{DynamicResource Brush.Bad}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="info">
+                    <Setter Property="Fill" Value="{DynamicResource Brush.Accent}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Ellipse.Style>
+          </Ellipse>
+          <TextBlock Text="{Binding StatusText}" FontSize="27" FontWeight="SemiBold" MaxWidth="980" TextTrimming="CharacterEllipsis">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Base}">
+                <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="good">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Good}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="warn">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="bad">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding StatusTone}" Value="info">
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+          <c:Icon Data="{StaticResource Icon.ChevronRight}" Width="26" Height="26" Margin="8,2,0,0" StrokeThickness="2.4"
+                  Foreground="{DynamicResource Brush.TextMuted}" Visibility="{Binding HasProblem, Converter={StaticResource Conv.Visible}}" />
+        </StackPanel>
+      </Button>
+
+      <Border Width="1.5" Height="30" Margin="14,0,30,0" Background="{DynamicResource Brush.Rule}"
+              Visibility="{Binding ShowServer, Converter={StaticResource Conv.Visible}}" />
+
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding ShowServer, Converter={StaticResource Conv.Visible}}">
+        <c:Icon Width="30" Height="30" Margin="0,0,12,0" StrokeThickness="2" Foreground="{DynamicResource Brush.TextMuted}">
+          <c:Icon.Style>
+            <Style TargetType="c:Icon">
+              <Setter Property="Data" Value="{StaticResource Icon.SignalOff}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsServerOnline}" Value="True">
+                  <Setter Property="Data" Value="{StaticResource Icon.Signal}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </c:Icon.Style>
+        </c:Icon>
+        <TextBlock Text="{Binding ServerText}" Style="{StaticResource Text.Base}" FontSize="24" FontWeight="SemiBold"
+                   Foreground="{DynamicResource Brush.TextMuted}" />
+      </StackPanel>
+    </StackPanel>
+
+    <Border x:Name="DockHost" Grid.Row="3" Style="{StaticResource Dock}">
+      <StackPanel Orientation="Horizontal">
+        <c:DockButton Icon="{Binding PlayIcon, Converter={StaticResource Conv.Icon}}" Label="{Binding PlayLabel}"
+                      Fill="{DynamicResource Brush.Accent}" Tint="{DynamicResource Brush.OnAccent}" Command="{Binding PlayCommand}" />
+        <!-- over a game that can open its own menu when told to (plugin API 4) -->
+        <c:DockButton Icon="{StaticResource Icon.Menu}" Label="{Binding GameMenuLabel}" Tint="#FF5B5BD6" Command="{Binding GameMenuCommand}"
+                      Visibility="{Binding ShowGameMenu, Converter={StaticResource Conv.Visible}}" />
+        <!-- "Ready to Play": the play checklist; its dot while something blocks PLAY -->
+        <c:DockButton Icon="{StaticResource Icon.Check}" Label="{Binding S[home.checklist]}" Tint="#FF2F80ED"
+                      HasDot="{Binding ChecklistNeeds}" Command="{Binding ChecklistCommand}"
+                      Visibility="{Binding ShowChecklist, Converter={StaticResource Conv.Visible}}" />
+        <!-- Friends; without a server: the same button with a lock, to Settings › Online -->
+        <c:DockButton Icon="{Binding FriendsIcon, Converter={StaticResource Conv.Icon}}" Label="{Binding FriendsLabel}" Tint="#FFF08A1A"
+                      HasDot="{Binding HasRequests}" Command="{Binding FriendsCommand}" />
+        <c:DockButton Icon="{StaticResource Icon.Download}" Label="{Binding S[home.updates]}" Tint="#FFE2498A"
+                      HasDot="{Binding HasUpdate}" Command="{Binding UpdateCommand}" />
+        <c:DockButton Icon="{Binding FullscreenIcon, Converter={StaticResource Conv.Icon}}" Label="{Binding FullscreenLabel}" Tint="#FF0E9DB8"
+                      Command="{Binding FullscreenCommand}"
+                      Visibility="{Binding CanSwitchFullscreen, Converter={StaticResource Conv.Visible}}" />
+        <c:DockButton Icon="{StaticResource Icon.Settings}" Label="{Binding S[home.settings]}" Command="{Binding SettingsCommand}" />
+        <!-- over a game: ends the game itself (it asks first), not only the launcher -->
+        <c:DockButton Icon="{StaticResource Icon.Exit}" Label="{Binding S[home.overlay.quit]}" Tint="#FFE5484D" Command="{Binding QuitGameCommand}"
+                      Visibility="{Binding ShowQuitGame, Converter={StaticResource Conv.Visible}}" />
+        <c:DockButton Icon="{StaticResource Icon.Power}" Label="{Binding S[home.power]}" Command="{Binding PowerCommand}" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

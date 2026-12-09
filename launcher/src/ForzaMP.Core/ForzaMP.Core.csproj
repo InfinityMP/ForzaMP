@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Everything the launcher decides and does, without a window: config, the seat/lobby API, the
+       local API for the game patch, game targets (mkw-recomp first), updates.
+       ForzaMP.App only renders it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>ForzaMP.Core</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Tomlyn" />
+    <PackageReference Include="ZstdSharp.Port" />
+    <PackageReference Include="AssetRipper.TextureDecoder" />
+    <PackageReference Include="SharpCompress" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- SharpCompress (MIT) is linked into the launcher: its licence ships beside it, with the launcher's others. -->
+    <Content Include="SharpCompress-LICENSE.txt" Link="licenses\SharpCompress-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The window's catalogs, built in (Catalogs.cs): en.json is the core's own English (Strings.cs), and with the
+       others a launcher that is alone in its folder still speaks the player's language. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\ForzaMP.App\i18n\*.json" LogicalName="ForzaMP.Core.%(Filename).json" Link="i18n\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The changelog (Changelog.cs, the What's New page), built in for the same reason; a CHANGELOG.md beside the exe wins. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="ForzaMP.Core.CHANGELOG.md" Link="CHANGELOG.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The private tests (kept outside this repository) reach the local API's routes, as the updater's do. -->
+    <InternalsVisibleTo Include="ForzaMP.Core.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The plan, the swap and its rollback: shared with updater.exe (docs/UPDATES.md). -->
+    <ProjectReference Include="..\ForzaMP.Update\ForzaMP.Update.csproj" />
+  </ItemGroup>
+
+</Project>

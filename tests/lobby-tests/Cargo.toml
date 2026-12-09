@@ -1,0 +1,30 @@
+# Private tests of fi-lobby (OD-253 B1): the package lives in
+# apps/forzamp-horizon/server/services/lobby; its tests and synthetic fixtures stay here.
+[package]
+name = "fi-lobby-tests"
+version = "0.0.0"
+description = "Private tests of fi-lobby."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-lobby = { path = "../../server/services/lobby" }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "tracing"] }
+base64 = { version = "=0.22.1" }
+ed25519-dalek = { version = "=3.0.0" }
+fi-auth = { path = "../../server/crates/fi-auth" }
+fi-protocol = { path = "../../server/crates/fi-protocol" }
+fi-registry = { path = "../../server/crates/fi-registry" }
+# The engine's `fiup::official_host_tag`: the join answer's hostXuid must equal it.
+lobby-engine = { path = "../../engine" }
+http-body-util = { version = "=0.1.5" }
+serde_json = { version = "=1.0.154" }
+tokio = { version = "=1.53.3", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tower = { version = "=0.5.3", features = ["util"] }
+tracing = { version = "=0.1.44" }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "json", "registry", "std"] }
+
+[lints.rust]
+unsafe_code = "forbid"

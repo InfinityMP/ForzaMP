@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.py text eol=lf
+*.ttf binary
+*.png binary
+*.wav binary
+# Upstream notices and sources keep their original whitespace.
+third_party/** -whitespace
+tests/** -text
