@@ -25,6 +25,8 @@ internal sealed record ClientConfig
     /// </summary>
     public IReadOnlyList<ServerProfile> Servers { get; init; } = [];
 
+    /// <summary>The online server list's address (<c>directory</c>); "": <see cref="Net.ServerDirectory.DefaultUrl"/>.</summary>
+    public string Directory { get; init; } = "";
 
     /// <summary>
     /// The servers the player manages (OD-254 §14): remote ones by address with their management token
@@ -235,6 +237,7 @@ internal sealed record ClientConfig
         return new ClientConfig
         {
             Servers = servers,
+            Directory = Str(t, "directory", ""),
             ServerAdmin = serverAdmin,
             Settings = settings,
         }.Remembering();
@@ -263,6 +266,10 @@ internal sealed record ClientConfig
         var s = Settings;
         var b = new StringBuilder(Header);
         Line(b, "server", s.Server);
+        if (Directory.Length > 0)
+        {
+            Line(b, "directory", Directory); // only when another one than the default is set
+        }
         Line(b, "name", s.Name);
         Line(b, "pin", PinVault.Protect(s.Pin));
         Line(b, "target", s.Target);
@@ -341,7 +348,7 @@ internal sealed record ClientConfig
     }
 
     public bool SameAs(ClientConfig other) =>
-        Settings == other.Settings && Servers.SequenceEqual(other.Servers) && ServerAdmin.Same(other.ServerAdmin);
+        Settings == other.Settings && Directory == other.Directory && Servers.SequenceEqual(other.Servers) && ServerAdmin.Same(other.ServerAdmin);
 
     private static void Line(StringBuilder b, string key, string value) => b.Append(key).Append(" = ").Append(Quote(value)).Append('\n');
 

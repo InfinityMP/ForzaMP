@@ -69,6 +69,12 @@ public interface ILauncher : IAsyncDisposable
     /// </summary>
     Task<IReadOnlyList<Net.LanServer>> DiscoverLanAsync(TimeSpan wait, CancellationToken cancel) => Task.FromResult<IReadOnlyList<Net.LanServer>>([]);
 
+    /// <summary>
+    /// The servers of the online directory (<see cref="Net.ServerDirectory"/>); null when it did not answer. A hint only, as
+    /// <see cref="DiscoverLanAsync"/>.
+    /// </summary>
+    Task<IReadOnlyList<Net.ListedServer>?> ListServersAsync(CancellationToken cancel) => Task.FromResult<IReadOnlyList<Net.ListedServer>?>([]);
+
     /// <summary>Starts the background loops (status, friends, notifications, local API, update check).</summary>
     Task StartAsync(CancellationToken cancel);
 

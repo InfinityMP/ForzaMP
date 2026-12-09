@@ -87,4 +87,7 @@ public sealed partial class Launcher
     /// </summary>
     public Task<IReadOnlyList<LanServer>> DiscoverLanAsync(TimeSpan wait, CancellationToken cancel) =>
         LanDiscovery.ScanAsync(wait, Note, cancel);
+
+    public Task<IReadOnlyList<ListedServer>?> ListServersAsync(CancellationToken cancel) =>
+        ServerDirectory.FetchAsync(_http, Config.Directory, _userAgent, Note, cancel);
 }

@@ -41,6 +41,7 @@ public sealed partial class SetupViewModel
         }
         _lanStop = new CancellationTokenSource();
         _ = LanLoopAsync(_lanStop.Token);
+        _ = OnlineLoopAsync(_lanStop.Token);
     }
 
     private async Task LanLoopAsync(CancellationToken stop)

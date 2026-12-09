@@ -284,10 +284,9 @@
     <settings:PrivacyPolicyPanel x:Name="ConsentPanel" Grid.Row="1" DataContext="{Binding Privacy}" HorizontalAlignment="Center" Width="1300" Margin="0,0,0,4"
                                  Visibility="{Binding DataContext.StepName, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource Conv.Visible}, ConverterParameter='=consent'}" />
     <!-- ═════════ Choose a server ═════════ -->
-    <!-- Two columns, each with one job. Left: the picture and what to do (a friend's address, or host one). Right:
-         everything about one server: its address (typed), what it answered, and the page's button (Connect, then Next).
-         This page has its button there, beside what it acts on, instead of under the page. There is no directory
-         (PLAYER_HOSTED.md §0): the only list is the servers on this network that answered LAN discovery. -->
+    <!-- Two columns. Left: the picture and the online servers (the directory's list). Right: everything about one server:
+         its address (typed or picked), what it answered, and the page's button (Connect, then Next), then the servers on
+         this network. This page has its button there, beside what it acts on, instead of under the page. -->
     <Grid Grid.Row="1" Grid.RowSpan="2" Margin="72,22,72,0"
           Visibility="{Binding StepName, Converter={StaticResource Conv.Visible}, ConverterParameter='=server'}">
      <Grid.ColumnDefinitions>
@@ -296,9 +295,22 @@
        <ColumnDefinition Width="640" />
      </Grid.ColumnDefinitions>
 
-     <StackPanel VerticalAlignment="Center" Margin="0,0,0,80">
-       <Image Source="pack://application:,,,/Assets/Art/step-server.png" Style="{StaticResource StepArt}" />
-       <TextBlock Text="{Binding S[setup.server.text]}" Style="{StaticResource Lead}" MaxWidth="760" Margin="0,22,0,0" />
+     <StackPanel input:FocusNav.IsColumn="True" input:FocusNav.IsGroup="True">
+       <Image Source="pack://application:,,,/Assets/Art/step-server.png" Style="{StaticResource StepArt}" Height="170" />
+       <TextBlock Text="{Binding S[setup.server.text]}" Style="{StaticResource Lead}" MaxWidth="860" Margin="0,14,0,0" />
+       <TextBlock Text="{Binding S[setup.server.online_title]}" Style="{StaticResource Text.Caption}" FontSize="24" Margin="4,22,0,4" />
+       <TextBlock Text="{Binding OnlineNote}" Style="{StaticResource Text.Caption}" FontSize="23" LineHeight="33" TextWrapping="Wrap" Margin="4,4,4,0"
+                  Visibility="{Binding HasOnlineServers, Converter={StaticResource Conv.Visible}, ConverterParameter=!}" />
+       <c:SmoothScrollViewer MaxHeight="400" Visibility="{Binding HasOnlineServers, Converter={StaticResource Conv.Visible}}">
+         <ItemsControl ItemsSource="{Binding OnlineServers}" Focusable="False" input:FocusNav.IsGroup="True">
+           <ItemsControl.ItemTemplate>
+             <DataTemplate>
+               <c:SettingsRow Label="{Binding Title}" Caption="{Binding Detail}" Kind="Chevron"
+                              Icon="{Binding Icon, Converter={StaticResource Conv.Icon}}" Command="{Binding Command}" />
+             </DataTemplate>
+           </ItemsControl.ItemTemplate>
+         </ItemsControl>
+       </c:SmoothScrollViewer>
      </StackPanel>
 
      <!-- one server: its address, its answer, the button -->

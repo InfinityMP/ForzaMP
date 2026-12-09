@@ -507,6 +507,14 @@ public sealed partial class DesignLauncher : ILauncher
     public Task SetConsentAsync(bool adult) => SaveSettingsAsync(Settings with { AdultConsent = adult });
 
     /// <summary>Any address answers as a ForzaMP server with 12 players in its 32 seats; one with "down", "other" or "old" in it shows that failure.</summary>
+    /// <summary>Two invented servers, the first one official.</summary>
+    public Task<IReadOnlyList<ForzaMP.Core.Net.ListedServer>?> ListServersAsync(CancellationToken cancel) =>
+        Task.FromResult<IReadOnlyList<ForzaMP.Core.Net.ListedServer>?>(
+        [
+            new("Infinity", "https://forzamp.example.net", "b2ZmaWNpYWw=", true, "sa-east", ["fh2", "fm5", "fh3"], 12, 64, 0, "1.0.0"),
+            new("Sunday Drivers", "https://drivers.example.org:8140", "c3VuZGF5", false, "eu-west", ["fh2"], 3, 16, 0, "1.0.0"),
+        ]);
+
     public async Task<ServerProbe> ProbeServerAsync(string address)
     {
         var typed = (address ?? "").Trim();
