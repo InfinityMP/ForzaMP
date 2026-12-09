@@ -20,6 +20,9 @@ pub fn default_dir() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".local/share/forzamp-server"))
 }
 
+/// The longest socket path the engine takes, in bytes.
+pub const ENGINE_SOCKET_MAX: usize = 100;
+
 /// The folder's files.
 #[derive(Clone, Debug)]
 pub struct Folder {
@@ -75,6 +78,22 @@ impl Folder {
     /// The engine's control socket (Linux).
     pub fn engine_socket(&self) -> PathBuf {
         self.dir.join("engine.sock")
+    }
+    /// Whether the engine can use [`Self::engine_socket`]: a Unix socket's path is short, and the
+    /// engine refuses one over 100 bytes at every start, so the server says it once instead.
+    /// Windows uses a pipe.
+    pub fn engine_socket_fits(&self) -> Result<(), String> {
+        let over = self
+            .engine_socket()
+            .as_os_str()
+            .len()
+            .saturating_sub(ENGINE_SOCKET_MAX);
+        if cfg!(windows) || over == 0 {
+            return Ok(());
+        }
+        Err(format!(
+            "the data folder's path is {over} characters too long for the engine's socket: choose a shorter folder with --data"
+        ))
     }
 }
 
@@ -231,4 +250,22 @@ pub fn write_run(
 /// Removes `run.json` at a clean stop.
 pub fn remove_run(folder: &Folder) {
     let _ = std::fs::remove_file(folder.run_json());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_data_folder_too_deep_for_the_engines_socket_is_refused() {
+        let of = |len: usize| {
+            Folder {
+                dir: PathBuf::from(format!("/{}", "d".repeat(len - 1))),
+            }
+            .engine_socket_fits()
+        };
+        // "/engine.sock" is 12 bytes.
+        assert_eq!(of(88), Ok(()));
+        assert_eq!(of(89).is_ok(), cfg!(windows));
+    }
 }

@@ -3,7 +3,7 @@
 # SERVER.md §9) over one shared SQLite store keyed by the game session's XUID, and supervises the
 # Lobby Engine as a child role of the same file (`forzamp-server engine …`, SERVER.md §8; the
 # engine's code is engine, GPL-3.0-only, linked by path). No database server, no TLS stack
-# beyond what the engine's agent links, no environment configuration.
+# beyond the HTTP client the engine's agent and the announce share, no environment configuration.
 [package]
 name = "fi-node"
 version = "0.1.0"
@@ -40,6 +40,8 @@ fi-xtsw = { path = "../../crates/fi-xtsw" }
 # The Lobby Engine (GPL-3.0-only, WINDOWS; CR-S163): `serve_main` for the engine roles and its
 # counting allocator. One combined executable is allowed by section 13 of both licences.
 lobby-engine = { path = "../../../engine" }
+# The directory announce (the engine's HTTP client, the same pin).
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 # The game store's queries (the same pin as fi-store and fi-registry).
 rusqlite = { version = "=0.39.0", features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }

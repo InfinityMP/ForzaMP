@@ -69,6 +69,9 @@ pub fn run(args: HostArgs) -> i32 {
         Ok(f) => f,
         Err(e) => return fail(EXIT_DATA_UNUSABLE, &e),
     };
+    if let Err(e) = folder.engine_socket_fits() {
+        return fail(EXIT_DATA_UNUSABLE, &e);
+    }
     let lock = match data::lock(&folder) {
         Ok(l) => l,
         Err(e) => return fail(EXIT_DATA_UNUSABLE, &e),
@@ -277,6 +280,8 @@ pub struct Resolved {
     pub lan_port: u16,
     /// `lan_discovery` (`--no-lan-discovery` turns it off).
     pub lan_discovery: bool,
+    /// The listing in a Beholder directory; `None`: not listed.
+    pub listing: Option<crate::announce::Listing>,
 }
 
 /// Flags over `server.toml` over the defaults (SERVER.md §5); `Err` is exit 2. `check` resolves
@@ -350,6 +355,7 @@ pub(crate) fn resolve(
     let upnp = !args.no_upnp && toml.bool("upnp").unwrap_or(true);
     let lan_port = crate::settings::lan_discovery_port(toml.int("lan_discovery_port"))?;
     let lan_discovery = !args.no_lan_discovery && toml.bool("lan_discovery").unwrap_or(true);
+    let listing = crate::announce::Listing::from_toml(toml)?;
     let lobby = Settings {
         client_address,
         trusted_proxies,
@@ -370,6 +376,7 @@ pub(crate) fn resolve(
         upnp,
         lan_port,
         lan_discovery,
+        listing,
     })
 }
 
@@ -575,6 +582,27 @@ async fn serve(
         lan: discovery.clone(),
         upnp: upnp.clone(),
     });
+    // The directory listing, once the port is bound.
+    let announcer = match resolved.listing.take() {
+        Some(l) => match crate::announce::Announcer::new(&folder, l) {
+            Ok(a) => Some(Arc::new(a)),
+            Err(e) => return (fail(EXIT_DATA_UNUSABLE, &e), false),
+        },
+        None => None,
+    };
+    let announcing = announcer.clone().map(|a| {
+        let lobby = lobby.clone();
+        a.spawn(move || {
+            let counts = lobby.seat_counts();
+            crate::announce::Facts {
+                name: lobby.name(),
+                players: counts.seated,
+                capacity: counts.total,
+                queued: counts.queued,
+                games: lobby.settings().games.clone(),
+            }
+        })
+    });
     if data::write_run(&folder, port, port, &lobby.epoch(), started_at).is_err() {
         return (
             fail(EXIT_DATA_UNUSABLE, "run.json cannot be written"),
@@ -601,6 +629,12 @@ async fn serve(
     if !resolved.upnp {
         say(&format!(
             "UPnP is off: to play over the internet, forward TCP and UDP {port} to this PC."
+        ));
+    }
+    if let Some(a) = &announcer {
+        say(&format!(
+            "This server is listed in the server directory. Its key there: {}",
+            a.public_key()
         ));
     }
     say(&format!("Data folder: {}", folder.dir.display()));
@@ -657,6 +691,14 @@ async fn serve(
     };
     fi_lobby::serve::run(listener, router, limits, shutdown).await;
     tasks.abort();
+    if let Some(t) = announcing {
+        // An announce on its way ends first, or it would put the listing back.
+        t.abort();
+        let _ = t.await;
+    }
+    if let Some(a) = announcer {
+        let _ = tokio::task::spawn_blocking(move || a.withdraw()).await;
+    }
     stop_engine.notify_waiters();
     stop_engine.notify_one();
     if let Some(e) = engine {

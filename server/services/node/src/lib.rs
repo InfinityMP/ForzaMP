@@ -17,6 +17,7 @@
 //! | [`tasks`] | The periodic tasks: retention, expiry, checkpoints, the daily backup (DESIGN.md §7.5) |
 //! | [`backup`], [`zipfile`] | `backup` / `restore` and the management API's archives (DESIGN.md §7.6) |
 //! | [`logs`] | The one log emit point and its ring (SERVER.md §14) |
+//! | [`announce`] | The listing in a Beholder directory |
 //! | [`manage`] | The owner operations both share |
 //! | [`game`] | The game plane `/{host}/{path}` over the shared game store (SERVER.md §9) |
 //!
@@ -24,6 +25,7 @@
 
 pub mod admin;
 pub mod admin_api;
+pub mod announce;
 pub mod backup;
 pub mod check;
 pub mod cli;

@@ -30,7 +30,7 @@ pub struct ServerToml {
 }
 
 /// The top-level keys this build knows, with their default as the commented line shows it.
-pub const KEYS: [(&str, &str); 13] = [
+pub const KEYS: [(&str, &str); 16] = [
     ("name", "\"ForzaMP\""),
     ("port", "8140"),
     ("bind", "\"0.0.0.0\""),
@@ -44,6 +44,9 @@ pub const KEYS: [(&str, &str); 13] = [
     ("lan_discovery", "true"),
     ("lan_discovery_port", "8141"),
     ("registrations_per_hour", "5"),
+    ("beholder_url", "\"\""),
+    ("public_endpoint", "\"\""),
+    ("region", "\"\""),
 ];
 
 /// Keys removed in M1b (SERVER.md §5: no directory): a file that still has one starts, the key is
@@ -277,7 +280,7 @@ mod tests {
         assert!(!t.values.contains_key("beholder"));
         let again = t.render();
         assert!(
-            !again.contains("beholder") && !again.contains("listing"),
+            !again.contains("beholder =") && !again.contains("listing ="),
             "{again}"
         );
         assert!(ServerToml::parse(&again).unwrap().retired.is_empty());
