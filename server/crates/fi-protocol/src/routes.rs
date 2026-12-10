@@ -417,6 +417,8 @@ pub mod seat {
     /// `GET ?since=` `LobbyRoster` (CR-S154); v1.5 `PATCH` `LobbyPatch` → `LobbyAnswer` (the
     /// leader), `DELETE` → 204 (leave).
     pub const LOBBY: &str = "/seat/v1/lobby";
+    /// `POST` `LobbyPinJoin` → 200 `SeatAnswer`: join a private lobby by its PIN.
+    pub const LOBBY_PIN: &str = "/seat/v1/lobby/pin";
     /// v1.5 (CR-S158): `GET` `LobbyList`; `POST` `LobbyCreate` → 201 `LobbyCreated`.
     pub const LOBBIES: &str = "/seat/v1/lobbies";
     /// v1.5: `POST` → 200 `SeatAnswer` or 202 `JoinAsked`.
@@ -678,6 +680,7 @@ mod tests {
         seat::FRIEND,
         seat::FRIEND_ACCEPT,
         seat::LOBBY,
+        seat::LOBBY_PIN,
         seat::LOBBIES,
         seat::LOBBY_JOIN,
         seat::LOBBY_PLAYER,

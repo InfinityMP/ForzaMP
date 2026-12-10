@@ -219,6 +219,8 @@ struct PrivateLobby {
     leader: String,
     /// `friends` or `invited`.
     who_can_join: &'static str,
+    /// Lets anyone who types it in; to the members only, never logged.
+    pin: fi_protocol::seat::LobbyPin,
     /// CR-S174 (SEAT_API.md §15.7): the private session its creator made in game, when it was
     /// created in game and while that session was not deleted.
     game_session: Option<InGameSession>,
@@ -344,6 +346,9 @@ pub struct Buckets {
     pub lobby_act: Window,
     pub invite_send: Window,
     pub invites_get: Window,
+    pub pin_name: Window,
+    pub pin_ip: Window,
+    pub pin_global: Window,
 }
 
 impl Default for Buckets {
@@ -385,6 +390,9 @@ impl Default for Buckets {
             lobby_act: Window::new(s::LOBBY_ACT_PER_MIN, 60),
             invite_send: Window::new(s::INVITE_SEND_PER_MIN, 60),
             invites_get: Window::new(s::INVITES_GET_PER_MIN, 60),
+            pin_name: Window::new(s::LOBBY_PIN_MISSES, s::LOBBY_PIN_WINDOW_SECS),
+            pin_ip: Window::new(s::LOBBY_PIN_IP_MISSES, s::LOBBY_PIN_WINDOW_SECS),
+            pin_global: Window::new(s::LOBBY_PIN_GLOBAL_MISSES, s::LOBBY_PIN_WINDOW_SECS),
         }
     }
 }
@@ -1278,6 +1286,9 @@ impl Hub {
         for rid in pending {
             self.decline(&rid, "lobby_ended", now);
         }
+        if let Some(p) = &l.private {
+            self.retire_pin(&p.pin, now);
+        }
         self.drop_social_in(id);
     }
 
@@ -1530,6 +1541,7 @@ impl Hub {
                 l.host.is_none()
                     && l.private.is_none()
                     && l.game == game
+                    && lobbies::rules(game).public
                     && !self.official.groups_has(&l.id)
             })
             .map(|l| {
@@ -1564,7 +1576,11 @@ impl Hub {
         now: i64,
     ) -> Result<lb::LobbyGrant, LobbyRefusal> {
         let l = self.lobbies.get(id).ok_or(LobbyRefusal::NotFound)?;
-        if l.host.is_some() || l.private.is_some() || l.game != game || self.official.groups_has(id)
+        if l.host.is_some()
+            || l.private.is_some()
+            || l.game != game
+            || !lobbies::rules(game).public
+            || self.official.groups_has(id)
         {
             return Err(LobbyRefusal::NotFound);
         }
@@ -1705,6 +1721,7 @@ impl Hub {
         for k in lapsed {
             self.leave_seat(&k, "expired", "timeout", now);
         }
+        self.drop_gameless_holds(now);
         for l in self.lobbies.values_mut() {
             l.kicked.retain(|k| now < k.until_ms);
         }

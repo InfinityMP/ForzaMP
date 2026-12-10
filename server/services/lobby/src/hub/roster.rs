@@ -47,6 +47,8 @@ pub struct RosterView {
     pub leader: Option<String>,
     /// Private only: `friends` or `invited` (CR-S166).
     pub who_can_join: Option<&'static str>,
+    /// A private lobby's PIN (members only).
+    pub pin: Option<fi_protocol::seat::LobbyPin>,
     /// (name key, gamertag): the leader first (private), then the members in seat order.
     pub players: Vec<(String, String)>,
     /// The caller's seat (absent for a `/vm/v1` host, which holds no seat).
@@ -197,6 +199,7 @@ impl Hub {
             capacity: l.seats,
             leader: l.leader_gamertag(),
             who_can_join: l.private.as_ref().map(|p| p.who_can_join),
+            pin: l.private.as_ref().map(|p| p.pin.clone()),
             players: l.roster_players(),
             seat,
         })

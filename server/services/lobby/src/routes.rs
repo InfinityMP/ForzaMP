@@ -620,6 +620,7 @@ pub fn router(app: App) -> Router {
             seat_routes::LOBBIES,
             get(lobbies::list).post(lobbies::create),
         )
+        .route(seat_routes::LOBBY_PIN, post(lobbies::join_pin))
         .route(seat_routes::LOBBY_JOIN, post(lobbies::join))
         .route(seat_routes::LOBBY_PLAYER, delete(lobbies::kick))
         .route(seat_routes::LOBBY_REQUEST, post(lobbies::answer))

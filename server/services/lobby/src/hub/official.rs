@@ -197,7 +197,9 @@ impl Hub {
             self.member_event(id, "member_joined", &who, None, now);
         }
         for k in left {
-            self.leave_seat(&k, "released", "left", now);
+            if !self.keep_seat(&k, now) {
+                self.leave_seat(&k, "released", "left", now);
+            }
         }
         if empty_group {
             self.agent_forget(id);

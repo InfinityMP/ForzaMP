@@ -151,6 +151,7 @@ struct P {
     name: String,
     game: &'static str,
     token: String,
+    session_id: String,
     session_key: String,
     xuid: String,
 }
@@ -250,6 +251,7 @@ async fn player(t: &T, name: &str, game: &'static str, device: u8) -> P {
         name: name.to_owned(),
         game,
         token,
+        session_id: v["sessionId"].as_str().unwrap().to_owned(),
         session_key: v["sessionKey"].as_str().unwrap().to_owned(),
         xuid,
     }
@@ -276,8 +278,8 @@ fn code(v: &Value) -> &str {
 /// §15.7 for FH2: the game's private create makes a private lobby led by the caller, with a new
 /// seat (the old open seat ends), `gameSession` as the game named it; the game's own updates are
 /// no second create; friends ask and join as into any private lobby and read the session; a
-/// member's `members.me: null` ends its seat; the creator's leave to Horizon Solo (the engine stops
-/// listing it) ends its seat and the empty lobby closes.
+/// member's `members.me: null` and the creator's leave to Horizon Solo (the engine stops listing
+/// it) leave their seats waiting; unused for 10 minutes they expire and the empty lobby closes.
 #[tokio::test]
 async fn fh2_in_game_private_create_makes_a_private_lobby() {
     let t = agent_t();
@@ -450,7 +452,8 @@ async fn fh2_in_game_private_create_makes_a_private_lobby() {
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    // Its leave of the session ends its seat.
+    // Its leave of the session leaves its seat waiting, with a new grant and key.
+    let pal_before = pal.roster(&t).await.seat.unwrap();
     let (s, _) = pal
         .game(
             &t,
@@ -462,19 +465,34 @@ async fn fh2_in_game_private_create_makes_a_private_lobby() {
         .await;
     assert_eq!(s, StatusCode::OK);
     let r = pal.roster(&t).await;
-    assert!(!r.in_lobby && r.seat.is_none());
-    assert_eq!(r.ended.unwrap().reason, "left");
+    let waiting = r.seat.unwrap();
+    assert!(r.in_lobby && waiting.state == "reserved");
+    assert_ne!(waiting.grant_id, pal_before.grant_id);
+    assert_ne!(waiting.udp_key, pal_before.udp_key);
+    // Pal leaves for good through the overlay.
+    let (s, _) = pal.seat(&t, Method::DELETE, "/seat/v1/lobby", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(pal.roster(&t).await.ended.unwrap().reason, "left");
 
-    // FH2 → Horizon Solo: the engine listed the creator, then stops; the seat ends `left` and the
-    // empty lobby closes (the agent's next announce is 404).
+    // FH2 → Horizon Solo: the engine listed the creator, then stops; the seat waits and the
+    // lobby stays open, its grant on every admission push (someone is on the way in).
     let (s, _) = announce(&t, SPARE, &[&creator.xuid]).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(creator.roster(&t).await.seat.unwrap().state, "seated");
+    let (s, a) = announce(&t, SPARE, &[]).await;
+    assert_eq!(s, StatusCode::OK, "the lobby waits");
+    let seat = creator.roster(&t).await.seat.unwrap();
+    assert_eq!(seat.state, "reserved");
+    assert_eq!(seat.expires_at, Some(t.clock.now_ms() / 1000 + 600));
+    assert_eq!(a["punches"][0]["grantId"], seat.grant_id.as_str(), "{a}");
+    wait(&t, SPARE, &[&creator], 580).await;
+    assert!(creator.roster(&t).await.in_lobby);
+    wait(&t, SPARE, &[&creator], 40).await;
     let (s, _) = announce(&t, SPARE, &[]).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "the empty private lobby closed");
     let r = creator.roster(&t).await;
     assert!(!r.in_lobby);
-    assert_eq!(r.ended.unwrap().reason, "left");
+    assert_eq!(r.ended.unwrap().reason, "expired");
     assert_eq!(t.app.lobby_counts().get("fh2-private"), None);
     // The session went with the lobby.
     let (s, _) = pal
@@ -1558,4 +1576,259 @@ async fn fh3_smartmatch_host_is_answered_as_momatch() {
         .game(&t, "POST", "smartmatch.xboxlive.com", &hopper, Some(body))
         .await;
     assert_ne!(s, StatusCode::OK);
+}
+
+/// Advances `secs` in 20 s steps with nobody in the engine's lobby `id`, keeping the players'
+/// presences and game sessions heard.
+async fn wait(t: &T, id: &str, players: &[&P], secs: i64) {
+    let mut left = secs;
+    while left > 0 {
+        let step = left.min(20);
+        t.advance(step);
+        left -= step;
+        announce(t, id, &[]).await;
+        for p in players {
+            p.heard(t).await;
+        }
+    }
+}
+
+impl P {
+    /// The launcher's reads: its presence and its game session stay live.
+    async fn heard(&self, t: &T) {
+        self.seat(t, Method::GET, "/seat/v1/friends", None).await;
+        let bearer = format!("Bearer {}", self.session_key);
+        let (s, v) = raw(
+            t,
+            Method::GET,
+            &format!("/seat/v1/sessions/{}", self.session_id),
+            &[("authorization", &bearer), ("x-fi-game", self.game)],
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+
+    async fn create(&self, t: &T, scid: &str, name: &str, body: Value) -> (StatusCode, Value) {
+        let path = self.session_path(scid, name);
+        self.game(t, "PUT", SD, &path, Some(body)).await
+    }
+
+    async fn pin(&self, t: &T, pin: &str) -> (StatusCode, Value) {
+        let body = Some(json!({ "pin": pin }));
+        self.seat(t, Method::POST, "/seat/v1/lobby/pin", body).await
+    }
+
+    /// The PIN this player's private lobby shows it.
+    async fn shown_pin(&self, t: &T) -> String {
+        self.roster(t).await.pin.expect("a private lobby's PIN").0
+    }
+}
+
+/// A PIN of no lobby here.
+fn other_pin(pin: &str) -> String {
+    format!("{:06}", (pin.parse::<u32>().unwrap() + 1) % 1_000_000)
+}
+
+/// LOBBY_API.md §3.4: a private lobby's members see its PIN, nobody else does; the PIN seats a
+/// stranger without an ask, idempotently, held 10 minutes; it outlives the leader and dies with
+/// the lobby.
+#[tokio::test]
+async fn a_pin_lets_a_stranger_into_a_private_lobby() {
+    let t = agent_t();
+    open(&t, OPEN, "fh2", "freeroam", 8).await;
+    let leader = player(&t, "Leader", "fh2", 1).await;
+    let guest = player(&t, "Visitor", "fh2", 2).await;
+    let (s, v) = leader
+        .create(&t, FH2_SCID, SESSION, fh2_private_body())
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let pin = leader.shown_pin(&t).await;
+    assert!(st::pin_format_ok(&pin), "{pin}");
+    assert!(guest.roster(&t).await.pin.is_none());
+
+    let (s, v) = guest.pin(&t, &pin).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let answer: st::SeatAnswer = serde_json::from_value(v).unwrap();
+    assert_eq!(
+        (answer.seat.kind.as_str(), answer.seat.lobby_id.as_str()),
+        ("private", OPEN)
+    );
+    assert_eq!(
+        answer.seat.expires_at,
+        Some(t.clock.now_ms() / 1000 + st::PIN_SEAT_HOLD_SECS as i64)
+    );
+    assert_eq!(guest.shown_pin(&t).await, pin, "a member sees it");
+    let (s, v) = guest.pin(&t, &pin).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["seat"]["grantId"], answer.seat.grant_id.as_str());
+
+    // The leader leaves: the lobby, its PIN and the guest's seat stay.
+    let (s, _) = leader
+        .seat(&t, Method::DELETE, "/seat/v1/lobby", None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let r = guest.roster(&t).await;
+    assert_eq!(r.leader.as_deref(), Some("Visitor"));
+    assert_eq!(r.pin.unwrap().0, pin);
+    // The last one leaves: the PIN opens nothing.
+    guest.seat(&t, Method::DELETE, "/seat/v1/lobby", None).await;
+    let (s, v) = leader.pin(&t, &pin).await;
+    assert_eq!((s, code(&v)), (StatusCode::NOT_FOUND, "PIN_UNKNOWN"));
+}
+
+/// LOBBY_API.md §3.4's refusals in order, and `lobby_pin`: ten misses lock the profile out for
+/// the window, even for a good PIN; good PINs never count.
+#[tokio::test]
+async fn pin_refusals_and_the_miss_limit() {
+    let t = agent_t();
+    open(&t, OPEN, "fh2", "freeroam", 2).await;
+    open(&t, RACE, "fm5", "race", 16).await;
+    let leader = player(&t, "Leader", "fh2", 1).await;
+    let guest = player(&t, "Visitor", "fh2", 2).await;
+    let third = player(&t, "Third", "fh2", 3).await;
+    let racer = player(&t, "Racer", "fm5", 4).await;
+    let roamer = player(&t, "Roamer", "fh3", 5).await;
+    leader
+        .create(&t, FH2_SCID, SESSION, fh2_private_body())
+        .await;
+    let pin = leader.shown_pin(&t).await;
+    for bad in ["12345", "1234567", "12345a", ""] {
+        let (s, v) = guest.pin(&t, bad).await;
+        assert_eq!((s, code(&v)), (StatusCode::BAD_REQUEST, "REQUEST_INVALID"));
+    }
+    let (s, v) = racer.pin(&t, &pin).await;
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "GAME_MISMATCH"));
+    let (s, v) = roamer.pin(&t, &pin).await;
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "PRIVATE_NOT_SERVED"));
+    let (s, v) = roamer
+        .seat(&t, Method::POST, "/seat/v1/lobbies", Some(json!({})))
+        .await;
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "PRIVATE_NOT_SERVED"));
+    let (s, _) = guest.pin(&t, &pin).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = third.pin(&t, &pin).await;
+    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "LOBBY_FULL"));
+    let (s, _) = leader
+        .seat(&t, Method::DELETE, "/seat/v1/lobby/players/Visitor", None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, v) = guest.pin(&t, &pin).await;
+    assert_eq!((s, code(&v)), (StatusCode::FORBIDDEN, "BARRED"));
+    let wrong = other_pin(&pin);
+    for _ in 0..st::LOBBY_PIN_MISSES {
+        let (s, v) = third.pin(&t, &wrong).await;
+        assert_eq!((s, code(&v)), (StatusCode::NOT_FOUND, "PIN_UNKNOWN"));
+    }
+    let (s, v) = third.pin(&t, &pin).await;
+    assert_eq!(
+        (s, code(&v)),
+        (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED")
+    );
+    assert!(!third.roster(&t).await.in_lobby);
+}
+
+/// LOBBY_API.md §5, §6, §7 for FH2: the waiting seat is where the player's next public ticket and
+/// next private create lead, the lobby's session and leader unchanged; closing the game ends it.
+#[tokio::test]
+async fn a_waiting_fh2_seat_is_where_the_next_online_option_leads() {
+    let t = agent_t();
+    open(&t, OPEN, "fh2", "freeroam", 8).await;
+    let leader = player(&t, "Leader", "fh2", 1).await;
+    let guest = player(&t, "Visitor", "fh2", 2).await;
+    leader
+        .create(&t, FH2_SCID, SESSION, fh2_private_body())
+        .await;
+    // Public free roam has a spare again; the guest's options must not lead there.
+    open(&t, SPARE, "fh2", "freeroam", 8).await;
+    let pin = leader.shown_pin(&t).await;
+    guest.pin(&t, &pin).await;
+    // The guest picks private free roam in the game: the same lobby, no second one.
+    let name = "0B1F0C2E-7B1D-4F3A-9C2E-0D5B7E1A2C40";
+    let (s, v) = guest.create(&t, FH2_SCID, name, fh2_private_body()).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(
+        v["servers"]["gameServerPlatform"]["properties"]["custom"]["hostName"], "203.0.113.7",
+        "{v}"
+    );
+    assert_eq!(t.app.lobby_counts().get("fh2-private"), Some(&1));
+    let r = guest.roster(&t).await;
+    assert_eq!(
+        (r.lobby_id.as_deref(), r.leader.as_deref()),
+        (Some(OPEN), Some("Leader"))
+    );
+    assert_eq!(r.seat.unwrap().game_session.unwrap().name, SESSION);
+    // In the world, to Horizon Solo, then public free roam: still the same lobby.
+    announce(&t, OPEN, &[&leader.xuid, &guest.xuid]).await;
+    announce(&t, OPEN, &[&leader.xuid]).await;
+    assert_eq!(guest.roster(&t).await.seat.unwrap().state, "reserved");
+    let (s, _) = guest
+        .game(
+            &t,
+            "PUT",
+            SD,
+            &guest.session_path(FH2_SCID, "tk"),
+            Some(
+                json!({"properties": {"system": {"matchmaking": {"targetSessionConstants":
+                {"custom": {"k": 1}}}}}}),
+            ),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, v) = guest
+        .game(
+            &t,
+            "POST",
+            "momatch.xboxlive.com",
+            &format!("/serviceconfigs/{FH2_SCID}/hoppers/FreeRoam_qos"),
+            Some(
+                json!({"ticketSessionRef": {"scid": FH2_SCID, "templateName": "defaultTemplate_qos",
+                "name": "tk"}, "ticketAttributes": {}}),
+            ),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(guest.roster(&t).await.lobby_id.as_deref(), Some(OPEN));
+    // The guest closes the game while its seat waits: the seat is free again.
+    let bearer = format!("Bearer {}", guest.session_key);
+    let (s, v) = raw(
+        &t,
+        Method::DELETE,
+        &format!("/seat/v1/sessions/{}", guest.session_id),
+        &[("authorization", &bearer), ("x-fi-game", "fh2")],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    t.app.tick();
+    assert!(!guest.roster(&t).await.in_lobby);
+    assert_eq!(leader.roster(&t).await.players.len(), 1);
+}
+
+/// LOBBY_API.md §6, §7 for FM5: no public matchmaking (its spare is not listed, joined or placed
+/// into), and a second Create Private Match is refused with the seat unchanged.
+#[tokio::test]
+async fn fm5_is_private_matches_only() {
+    let t = agent_t();
+    open(&t, RACE, "fm5", "race", 16).await;
+    let host = player(&t, "Racer", "fm5", 1).await;
+    let guest = player(&t, "Rookie", "fm5", 2).await;
+    let (_, v) = host.seat(&t, Method::GET, "/seat/v1/lobbies", None).await;
+    assert_eq!(v["lobbies"], json!([]), "{v}");
+    let join = format!("/seat/v1/lobbies/{RACE}/join");
+    let (s, v) = host.seat(&t, Method::POST, &join, None).await;
+    assert_eq!((s, code(&v)), (StatusCode::NOT_FOUND, "LOBBY_NOT_FOUND"));
+    let (s, _) = host.create(&t, FM5_SCID, SESSION, fm5_private_body()).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let pin = host.shown_pin(&t).await;
+    let (s, v) = guest.pin(&t, &pin).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["seat"]["gameSession"]["name"], SESSION, "{v}");
+    let grant = guest.roster(&t).await.seat.unwrap().grant_id;
+    let other = "0B1F0C2E-7B1D-4F3A-9C2E-0D5B7E1A2C41";
+    let (s, v) = guest.create(&t, FM5_SCID, other, fm5_private_body()).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    let r = guest.roster(&t).await;
+    assert_eq!(r.lobby_id.as_deref(), Some(RACE));
+    assert_eq!(r.seat.unwrap().grant_id, grant, "unchanged");
 }

@@ -9,7 +9,7 @@ use super::seat::{
     Origin, Poll, Since, body, game_header, game_required, hold, lobby_seat, no_store,
 };
 use crate::error::SeatError;
-use crate::hub::{Invited, Joined, Who};
+use crate::hub::{Invited, Joined, Who, private_activity};
 use axum::Extension;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -25,6 +25,8 @@ fn refusal(code: SeatCode) -> SeatError {
         SeatCode::SessionRequired => "load your game to access lobbies",
         SeatCode::LobbyNotFound => "that lobby is closed or the player is not in it",
         SeatCode::LobbyLimit => "this server runs as many lobbies as it can",
+        SeatCode::PinUnknown => "no private lobby has this PIN",
+        SeatCode::PrivateNotServed => "this game has no private lobbies",
         SeatCode::OwnLobby => "this is your own lobby",
         SeatCode::InLobby => "already in that lobby",
         SeatCode::Barred => "you were removed from that lobby",
@@ -220,6 +222,54 @@ pub(super) async fn join(
         Joined::Asked(request) => Ok(no_store(StatusCode::ACCEPTED, &st::JoinAsked { request })),
         Joined::Recheck(_) => Err(refusal(SeatCode::FriendsOnly)),
     }
+}
+
+/// `POST /seat/v1/lobby/pin {pin}` → 200: a seat in the private lobby of that PIN. The PIN is
+/// enough by itself; only misses count against `lobby_pin`, so a typo never locks a good PIN out.
+pub(super) async fn join_pin(
+    State(app): State<App>,
+    Extension(reached): Extension<super::Reached>,
+    Extension(super::ClientHash(ip)): Extension<super::ClientHash>,
+    headers: HeaderMap,
+    raw: Body,
+) -> Result<Response, SeatError> {
+    let b: st::LobbyPinJoin = body(raw).await?;
+    if !st::pin_format_ok(&b.pin.0) {
+        return Err(SeatError::invalid("pin", true));
+    }
+    let (me, game, who) = caller(&app, &headers, true)?;
+    if private_activity(&game).is_none() {
+        return Err(refusal(SeatCode::PrivateNotServed));
+    }
+    let key = me.profile.key.clone();
+    if !seated(&app, &key, &game) {
+        return Err(refusal(SeatCode::SessionRequired));
+    }
+    act(&app, &key)?;
+    let now = app.now();
+    {
+        let mut hub = app.hub();
+        let k = &mut hub.buckets;
+        let spent = k
+            .pin_global
+            .exceeded("*", now)
+            .or_else(|| k.pin_name.exceeded(&key, now))
+            .or_else(|| k.pin_ip.exceeded(&ip, now));
+        if let Some(wait) = spent {
+            return Err(SeatError::rate_limited(wait));
+        }
+        if let Err(code) = hub.join_by_pin(&b.pin, who, &game, now) {
+            if code == SeatCode::PinUnknown {
+                let k = &mut hub.buckets;
+                k.pin_global.hit("*", now);
+                k.pin_name.hit(&key, now);
+                k.pin_ip.hit(&ip, now);
+            }
+            return Err(refusal(code));
+        }
+    }
+    let seat = seat_answer(&app, &Origin::of(&headers, &reached), &key)?;
+    Ok(no_store(StatusCode::OK, &st::SeatAnswer { seat }))
 }
 
 /// `PATCH /seat/v1/lobby {name?, whoCanJoin?}` (§15.5; the leader).

@@ -16,6 +16,9 @@ use std::collections::HashMap;
 /// A seat held unused this long is released (§15.4).
 pub(super) const SEAT_HOLD_MS: i64 = st::SEAT_HOLD_SECS as i64 * SEC;
 
+/// A seat taken by PIN, or waiting while its game is in single player, is held this long.
+const PIN_HOLD_MS: i64 = st::PIN_SEAT_HOLD_SECS as i64 * SEC;
+
 /// An expired invite is remembered this long, so its accept answers `INVITE_EXPIRED` rather than
 /// `INVITE_NOT_FOUND` (§16.3); it counts nowhere (no seat, no pending limit, no inbox).
 pub(super) const EXPIRED_INVITE_KEPT_MS: i64 = 10 * 60 * SEC;
@@ -57,6 +60,20 @@ impl InviteRow {
 pub(crate) struct Social {
     asks: HashMap<String, Ask>,
     invites: HashMap<String, InviteRow>,
+    /// Live private lobbies by PIN, every game's.
+    pins: HashMap<st::LobbyPin, String>,
+    /// Ended lobbies' PINs → when they may be drawn again (Unix ms).
+    retired: HashMap<st::LobbyPin, i64>,
+}
+
+/// What the game's own private create meant to a player who may hold a private seat already.
+pub(super) enum Recreate {
+    /// No private seat of this game: a new lobby.
+    None,
+    /// The session joins the lobby the player is in.
+    Kept,
+    /// Refused; the player stays where they are.
+    Refused,
 }
 
 /// What `POST /seat/v1/lobbies/{id}/join` did.
@@ -78,12 +95,53 @@ pub enum Invited {
     Pending(st::Invite),
 }
 
+/// A game's lobbies (LOBBY_API.md §5-§7).
+pub(super) struct LobbyRules {
+    /// The activity its private lobbies run; `None`: it has none.
+    private_activity: Option<&'static str>,
+    /// Anyone may be placed in, see and join its open lobbies.
+    pub(super) public: bool,
+    /// A private seat waits while the game is in single player (the game's way back online leads
+    /// to it) instead of ending.
+    seat_waits: bool,
+}
+
+/// FM5's open lobbies are only the spares its private matches start from.
+pub(super) fn rules(game: &str) -> LobbyRules {
+    match game {
+        "fh2" => LobbyRules {
+            private_activity: Some("freeroam"),
+            public: true,
+            seat_waits: true,
+        },
+        "fm5" => LobbyRules {
+            private_activity: Some("race"),
+            public: false,
+            seat_waits: false,
+        },
+        _ => LobbyRules {
+            private_activity: None,
+            public: true,
+            seat_waits: false,
+        },
+    }
+}
+
 /// The private activity of a game (§14: `fh2` free roam, `fm5` race).
 pub fn private_activity(game: &str) -> Option<&'static str> {
-    match game {
-        "fh2" => Some("freeroam"),
-        "fm5" => Some("race"),
-        _ => None,
+    rules(game).private_activity
+}
+
+/// A uniform 6-digit PIN, leading zeros kept; `None` when the OS random source fails.
+fn draw_pin() -> Option<st::LobbyPin> {
+    // Values past the last whole million are drawn again, so every PIN is equally likely.
+    const SPAN: u32 = 1_000_000;
+    const LIMIT: u32 = u32::MAX - u32::MAX % SPAN;
+    loop {
+        let n = u32::from_le_bytes(fi_auth::random_bytes::<4>().ok()?);
+        if n < LIMIT {
+            return Some(st::LobbyPin(format!("{:06}", n % SPAN)));
+        }
     }
 }
 
@@ -132,14 +190,19 @@ impl Hub {
     /// The engine lobby `id` as the `/seat/v1` routes see it: not a `/vm/v1` hosted lobby, not a
     /// car meet's group lobby.
     fn server_lobby(&self, id: &str) -> Option<&LobbyState> {
-        self.lobbies
-            .get(id)
-            .filter(|l| l.host.is_none() && !self.is_group(&l.id))
+        self.lobbies.get(id).filter(|l| {
+            l.host.is_none()
+                && !self.is_group(&l.id)
+                && (l.private.is_some() || rules(&l.game).public)
+        })
     }
 
     /// `GET /seat/v1/lobbies`: `game`'s open lobbies, full ones included, by activity (the
     /// contract's order), then most players.
     pub fn open_lobbies(&self, game: &str) -> Vec<st::LobbyEntry> {
+        if !rules(game).public {
+            return Vec::new();
+        }
         let mut out: Vec<(usize, u32, i64, st::LobbyEntry)> = self
             .lobbies
             .values()
@@ -189,15 +252,15 @@ impl Hub {
             .map(|p| p.leader.clone())
     }
 
-    /// Reserves a seat for `who` in `id` held [`SEAT_HOLD_MS`] (§15.4; the old seat ends `left`).
-    pub(super) fn seat_held(&mut self, id: &str, who: Who, now: i64) -> Result<(), SeatCode> {
+    /// Reserves a seat for `who` in `id` held `hold_ms` (§15.4; the old seat ends `left`).
+    fn seat_held(&mut self, id: &str, who: Who, hold_ms: i64, now: i64) -> Result<(), SeatCode> {
         self.leave_seat(&who.key, "released", "left", now);
         if let Some(h) = self.hosting.get(&who.key).cloned() {
             self.end_lobby(&h, "host_left", now);
         }
         let mut m = Member::reserved(who.clone(), now).ok_or(SeatCode::ServiceUnavailable)?;
-        m.expires_ms = now + SEAT_HOLD_MS;
-        m.hold_until_ms = now + SEAT_HOLD_MS;
+        m.expires_ms = now + hold_ms;
+        m.hold_until_ms = now + hold_ms;
         let l = self.lobbies.get_mut(id).ok_or(SeatCode::LobbyNotFound)?;
         l.members.push(m);
         self.seat_of.insert(who.key.clone(), id.to_owned());
@@ -218,7 +281,7 @@ impl Hub {
         capacity: Option<u32>,
         now: i64,
     ) -> Result<st::LobbyEntry, SeatCode> {
-        let activity = private_activity(game).ok_or(SeatCode::LobbyLimit)?;
+        let activity = private_activity(game).ok_or(SeatCode::PrivateNotServed)?;
         let mut spares: Vec<(i64, String)> = self
             .lobbies
             .values()
@@ -244,19 +307,21 @@ impl Hub {
                 SeatCode::ServiceUnavailable
             });
         };
+        let pin = self.mint_pin(&id, now)?;
         // The creator's old seat ends first (it may pass or end another private lobby).
         self.leave(&who.key, now);
         let l = self.lobbies.get_mut(&id).ok_or(SeatCode::LobbyLimit)?;
         l.private = Some(PrivateLobby {
             leader: who.key.clone(),
             who_can_join,
+            pin,
             game_session: None,
         });
         l.name = name;
         if let Some(c) = capacity {
             l.seats = l.seats.min(c);
         }
-        self.seat_held(&id, who, now)?;
+        self.seat_held(&id, who, SEAT_HOLD_MS, now)?;
         tracing::info!(lobby = %id, game, "a private lobby was created");
         self.lobbies
             .get(&id)
@@ -284,6 +349,148 @@ impl Hub {
         }
         tracing::info!(lobby = %entry.lobby_id, game, "a private lobby was created in game");
         Ok(entry.lobby_id)
+    }
+
+    /// A PIN no live private lobby of any game has, nor one that ended lately, for lobby `id`.
+    fn mint_pin(&mut self, id: &str, now: i64) -> Result<st::LobbyPin, SeatCode> {
+        for _ in 0..64 {
+            let pin = draw_pin().ok_or(SeatCode::ServiceUnavailable)?;
+            let retired = self
+                .social
+                .retired
+                .get(&pin)
+                .is_some_and(|until| now < *until);
+            if !retired && !self.social.pins.contains_key(&pin) {
+                self.social.pins.insert(pin.clone(), id.to_owned());
+                return Ok(pin);
+            }
+        }
+        Err(SeatCode::ServiceUnavailable)
+    }
+
+    /// The PIN of a lobby that ended opens nothing, and is not drawn again for a while.
+    pub(super) fn retire_pin(&mut self, pin: &st::LobbyPin, now: i64) {
+        if self.social.pins.remove(pin).is_some() {
+            let until = now + st::PIN_RETIRED_SECS as i64 * SEC;
+            self.social.retired.insert(pin.clone(), until);
+        }
+    }
+
+    /// `POST /seat/v1/lobby/pin` after the caller's session check: a seat in the private lobby of
+    /// `pin` (`whoCanJoin` and friendship are not asked). Already in it: the seat stays.
+    pub fn join_by_pin(
+        &mut self,
+        pin: &st::LobbyPin,
+        who: Who,
+        game: &str,
+        now: i64,
+    ) -> Result<(), SeatCode> {
+        let id = self
+            .social
+            .pins
+            .get(pin)
+            .cloned()
+            .ok_or(SeatCode::PinUnknown)?;
+        let l = self.server_lobby(&id).ok_or(SeatCode::PinUnknown)?;
+        if l.game != game {
+            return Err(SeatCode::GameMismatch);
+        }
+        if l.member(&who.key).is_some() {
+            return Ok(());
+        }
+        if l.barred.contains(&who.key) {
+            return Err(SeatCode::Barred);
+        }
+        if l.full() {
+            return Err(SeatCode::LobbyFull);
+        }
+        self.seat_held(&id, who, PIN_HOLD_MS, now)?;
+        tracing::info!(lobby = %id, "a player joined a private lobby by its PIN");
+        Ok(())
+    }
+
+    /// The game of `key` left the lobby for single player. Where a private seat waits for it, the
+    /// seat is `reserved` again with a new grant and key (the engine let the old ones go) and
+    /// keeps its place in the lobby; `false`: it does not wait, the caller ends it.
+    pub(super) fn keep_seat(&mut self, key: &str, now: i64) -> bool {
+        if !self.has_seat_session(key) {
+            return false;
+        }
+        let Some(l) = self
+            .seat_of
+            .get(key)
+            .and_then(|id| self.lobbies.get_mut(id))
+            .filter(|l| l.private.is_some() && rules(&l.game).seat_waits)
+        else {
+            return false;
+        };
+        let Some(m) = l.members.iter_mut().find(|m| m.who.key == key) else {
+            return false;
+        };
+        let Some(mut fresh) = Member::reserved(m.who.clone(), now) else {
+            return false;
+        };
+        fresh.since_ms = m.since_ms;
+        fresh.expires_ms = now + PIN_HOLD_MS;
+        fresh.hold_until_ms = now + PIN_HOLD_MS;
+        *m = fresh;
+        tracing::info!(lobby = %l.id, "a private lobby seat waits for its player");
+        self.bump();
+        true
+    }
+
+    /// A private seat waiting for a game session that ended (the player closed the game) ends.
+    pub(super) fn drop_gameless_holds(&mut self, now: i64) {
+        let gone: Vec<String> = self
+            .lobbies
+            .values()
+            .filter(|l| l.private.is_some() && rules(&l.game).seat_waits)
+            .flat_map(|l| &l.members)
+            .filter(|m| m.role == Role::Reserved && self.session_game(&m.who.key).is_none())
+            .map(|m| m.who.key.clone())
+            .collect();
+        for k in gone {
+            self.leave_seat(&k, "released", "left", now);
+        }
+    }
+
+    /// The game's own private create by a player who holds a private seat of `game` already.
+    pub(super) fn recreate_in_game(
+        &mut self,
+        key: &str,
+        game: &str,
+        session: &InGameSession,
+        now: i64,
+    ) -> Recreate {
+        let Some(l) = self
+            .seat_of
+            .get(key)
+            .and_then(|id| self.lobbies.get_mut(id))
+            .filter(|l| l.game == game)
+        else {
+            return Recreate::None;
+        };
+        let Some(p) = l.private.as_mut() else {
+            return Recreate::None;
+        };
+        if !rules(game).seat_waits {
+            return Recreate::Refused;
+        }
+        // The lobby keeps the session it has; one without takes this one.
+        if p.game_session.is_none() {
+            p.game_session = Some(session.clone());
+        }
+        if let Some(m) = l
+            .members
+            .iter_mut()
+            .find(|m| m.who.key == key && m.role == Role::Reserved)
+        {
+            m.expires_ms = m.expires_ms.max(now + SEAT_HOLD_MS);
+            m.hold_until_ms = m.hold_until_ms.max(m.expires_ms);
+        }
+        tracing::info!(lobby = %l.id, "a private create in game leads back to the player's lobby");
+        self.bump();
+        Recreate::Kept
     }
 
     /// The in-game session of the private lobby `key` holds a seat in (§15.7), if any.
@@ -337,7 +544,7 @@ impl Hub {
             if l.full() {
                 return Err(SeatCode::LobbyFull);
             }
-            self.seat_held(id, who, now)?;
+            self.seat_held(id, who, SEAT_HOLD_MS, now)?;
             return Ok(Joined::Seat);
         };
         if p.leader == who.key {
@@ -694,7 +901,7 @@ impl Hub {
             return Err(SeatCode::LobbyFull);
         }
         self.social.invites.remove(&inv.id);
-        self.seat_held(&inv.lobby_id, who.clone(), now)
+        self.seat_held(&inv.lobby_id, who.clone(), SEAT_HOLD_MS, now)
     }
 
     /// `POST /seat/v1/invites/{id}/accept` (§16.3) after the caller's session check.
@@ -831,6 +1038,7 @@ impl Hub {
     pub(super) fn social_tick(&mut self, now: i64) {
         let before = (self.social.asks.len(), self.social.invites.len());
         self.social.asks.retain(|_, a| now < a.expires_ms);
+        self.social.retired.retain(|_, until| now < *until);
         let mut expired = false;
         for i in self.social.invites.values_mut() {
             if !i.expired && !i.live(now) {

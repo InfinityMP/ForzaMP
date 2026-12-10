@@ -855,6 +855,8 @@ async fn zz_every_contract_code_is_exercised() {
                     | "GAME_REQUIRED" | "GAME_INVALID" | "GAME_NOT_SERVED" | "GAME_MISMATCH"
                     | "SESSION_QUEUED" | "SESSION_LAPSED" | "QUEUE_FULL" | "SHUTTING_DOWN"
                     // v1.5 lobbies and invites: exercised in seat_lobbies.rs.
+                    // PINs: exercised in in_game_private.rs.
+                    | "PIN_UNKNOWN" | "PRIVATE_NOT_SERVED"
                     | "SESSION_REQUIRED" | "LOBBY_NOT_FOUND" | "LOBBY_LIMIT" | "OWN_LOBBY"
                     | "IN_LOBBY" | "BARRED" | "LOBBY_FULL" | "INVITE_ONLY" | "FRIENDS_ONLY"
                     | "REQUEST_OPEN" | "REQUEST_LIMIT" | "NOT_LEADER" | "NO_LOBBY"

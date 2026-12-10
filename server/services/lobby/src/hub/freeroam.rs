@@ -1,6 +1,7 @@
 //! The free-roam forward over the hub (LOBBY_API.md §8, §7.1): the caller's lobby as the
 //! handlers' "world", the §7.1 placement of a seatless ticket (free roam, car meet, Road Trip), and the store's upkeep.
 
+use super::lobbies::Recreate;
 use super::{Hub, InGameSession, Role, SEC, Who};
 use crate::error::ApiError;
 use crate::freeroam::handlers::{self, Answer, Caller, Request, Route, Via, World};
@@ -50,6 +51,9 @@ impl HubWorld<'_> {
     }
 
     fn place(&mut self, activity: &str) -> Result<Option<Route>, ApiError> {
+        if !super::lobbies::rules(self.game).public {
+            return Ok(None);
+        }
         let mut open: Vec<(i64, String)> = self
             .hub
             .lobbies
@@ -139,6 +143,16 @@ impl World for HubWorld<'_> {
         if let Err(wait) = self.hub.buckets.lobby_act.take(&self.who.key, self.now) {
             return Err(ApiError::rate_limited(wait));
         }
+        // A player who holds a private lobby's seat makes no second lobby: where a seat waits for
+        // the game, the new session is the player's way back into it; elsewhere it is refused.
+        match self
+            .hub
+            .recreate_in_game(&self.who.key, self.game, &session, self.now)
+        {
+            Recreate::None => {}
+            Recreate::Kept => return Ok(()),
+            Recreate::Refused => return Err(ApiError::unavailable()),
+        }
         // No empty spare (at `max_lobbies`, or the engine's next one not open yet): the game
         // plane's 503 with `Retry-After: 5`; nothing changed (§15.7).
         self.hub
@@ -156,6 +170,9 @@ impl World for HubWorld<'_> {
     fn left_in_game(&mut self, deleted: bool) {
         if deleted && let Some(id) = self.hub.seat_of.get(&self.who.key).cloned() {
             self.hub.drop_in_game_session(&id);
+        }
+        if self.hub.keep_seat(&self.who.key, self.now) {
+            return;
         }
         tracing::info!(name = %self.who.key, "left a private lobby in game");
         self.hub.leave(&self.who.key, self.now);

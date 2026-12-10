@@ -121,6 +121,19 @@ pub const SEATS_MIN: u32 = 2;
 pub const LOBBY_NAME_MAX: usize = 32;
 /// A reserved lobby seat unused this long is released (`expired`; v1.5, §15.4).
 pub const SEAT_HOLD_SECS: u64 = 120;
+/// A private lobby seat taken by PIN, or one whose game went back to single player, is held this
+/// long unused: the player may still have to reach the game's online menu.
+pub const PIN_SEAT_HOLD_SECS: u64 = 600;
+/// An ended private lobby's PIN is not drawn again for this long.
+pub const PIN_RETIRED_SECS: u64 = 600;
+/// Wrong lobby PINs per profile per [`LOBBY_PIN_WINDOW_SECS`] (`lobby_pin`; only misses count).
+pub const LOBBY_PIN_MISSES: u32 = 10;
+/// Wrong lobby PINs per ip_hash per window.
+pub const LOBBY_PIN_IP_MISSES: u32 = 30;
+/// Wrong lobby PINs server-wide per window.
+pub const LOBBY_PIN_GLOBAL_MISSES: u32 = 1_000;
+/// The `lobby_pin` window.
+pub const LOBBY_PIN_WINDOW_SECS: i64 = 600;
 /// An invite's life (v1.5, §16.2).
 pub const INVITE_TTL_SECS: u64 = 120;
 /// An `allowed` invite's life after the leader allowed an ask (v1.5, §16.4).
@@ -233,6 +246,10 @@ pub enum SeatCode {
     LobbyNotFound,
     /// 409: a server with a `max_lobbies` limit runs that many lobbies already (v1.5, §14).
     LobbyLimit,
+    /// 404: no live private lobby has that PIN.
+    PinUnknown,
+    /// 409: a private create or a join by PIN for a game without private lobbies.
+    PrivateNotServed,
     /// 409: an ask into the lobby the caller leads (v1.5, §15.3).
     OwnLobby,
     /// 409: the caller (or the invitee) is in that lobby already (v1.5, §15.3, §16.2).
@@ -279,7 +296,7 @@ pub enum SeatCode {
 
 impl SeatCode {
     /// Every code, in the contract's order.
-    pub const ALL: [SeatCode; 55] = [
+    pub const ALL: [SeatCode; 57] = [
         Self::RequestInvalid,
         Self::TooLarge,
         Self::NameInvalid,
@@ -314,6 +331,8 @@ impl SeatCode {
         Self::SessionRequired,
         Self::LobbyNotFound,
         Self::LobbyLimit,
+        Self::PinUnknown,
+        Self::PrivateNotServed,
         Self::OwnLobby,
         Self::InLobby,
         Self::Barred,
@@ -374,6 +393,8 @@ impl SeatCode {
             Self::SessionRequired => "SESSION_REQUIRED",
             Self::LobbyNotFound => "LOBBY_NOT_FOUND",
             Self::LobbyLimit => "LOBBY_LIMIT",
+            Self::PinUnknown => "PIN_UNKNOWN",
+            Self::PrivateNotServed => "PRIVATE_NOT_SERVED",
             Self::OwnLobby => "OWN_LOBBY",
             Self::InLobby => "IN_LOBBY",
             Self::Barred => "BARRED",
@@ -424,6 +445,7 @@ impl SeatCode {
             | Self::ReportNotFound
             | Self::SessionNotFound
             | Self::LobbyNotFound
+            | Self::PinUnknown
             | Self::NotFriend
             | Self::InviteNotFound
             | Self::RequestGone => 404,
@@ -439,6 +461,7 @@ impl SeatCode {
             | Self::SessionLapsed
             | Self::SessionRequired
             | Self::LobbyLimit
+            | Self::PrivateNotServed
             | Self::OwnLobby
             | Self::InLobby
             | Self::LobbyFull
@@ -689,6 +712,9 @@ pub struct LobbyRoster {
     /// v1.5 (CR-S166), private only: one of [`WHO_CAN_JOIN`], the lobby's current value, shown to every member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who_can_join: Option<String>,
+    /// Private only: the lobby's PIN, to its members only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<LobbyPin>,
     /// The leader first (private), then the members in seat order, the caller included.
     pub players: Vec<RosterPlayer>,
     /// v1.5 (§15.4): the caller's own seat, with its secret `udpKey`, while `inLobby`.
@@ -700,6 +726,25 @@ pub struct LobbyRoster {
     /// v1.5 (OD-254 M1): the server's clock (a wire instant, RFC 3339), so a client whose clock
     /// drifts can time the 5 s UDP proof (UDP_SOCKET_PROOF.md).
     pub server_time: String,
+}
+
+/// A private lobby's PIN: [`PIN_LEN`] digits that let anyone in, so `Debug` redacts it.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LobbyPin(pub String);
+
+impl std::fmt::Debug for LobbyPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LobbyPin([REDACTED])")
+    }
+}
+
+/// `POST /seat/v1/lobby/pin` body: join the private lobby of this PIN.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LobbyPinJoin {
+    /// As the player typed it.
+    pub pin: LobbyPin,
 }
 
 /// One player of [`LobbyRoster`]: gamertags, plus (CR-S176) the XUID for the game's gamercard.
@@ -1219,6 +1264,9 @@ mod tests {
             pin: "482913".into(),
         };
         assert!(!format!("{p:?}").contains("482913"));
+        let j: LobbyPinJoin = serde_json::from_value(json!({"pin": "048291"})).unwrap();
+        assert_eq!(j.pin.0, "048291");
+        assert!(!format!("{j:?}").contains("048291"));
         assert!(
             serde_json::from_value::<ReportFile>(
                 json!({"name": "X", "reason": "hate", "kind": "camera"})
