@@ -409,6 +409,35 @@ public sealed partial class Launcher
         }
     }
 
+    /// <summary>Join with a PIN: <c>POST /seat/v1/lobby/pin</c>. The seat is the hook's to move into. The PIN is never logged.</summary>
+    public Task JoinByPinAsync(string pin) => OnceAsync(async () =>
+    {
+        if (!LobbyPin.Valid(pin))
+        {
+            Toast(Notices.Lobby("pin_digits"));
+            return;
+        }
+        if (await LobbyCallerAsync().ConfigureAwait(false) is not { } call)
+        {
+            return;
+        }
+        try
+        {
+            var seat = await call.Api.JoinByPinAsync(call.Token, pin, _life.Token).ConfigureAwait(false);
+            _lobbySeat = seat;
+            Note($"lobby: a seat by PIN in {seat.LobbyId}");
+            if (!RaiseMove("pin", seat))
+            {
+                Toast(ManualMove(seat.Activity)); // no hook listens: the player goes there from the game's menu
+            }
+        }
+        catch (ApiException e)
+        {
+            Note($"lobby: join by PIN: {e.Code ?? e.Message}");
+            Toast(Notices.PinRefusal(e.Code));
+        }
+    });
+
     public Task AllowJoinAsync(string requestId) => AnswerAsync(requestId, allow: true);
 
     public Task DeclineJoinAsync(string requestId) => AnswerAsync(requestId, allow: false);

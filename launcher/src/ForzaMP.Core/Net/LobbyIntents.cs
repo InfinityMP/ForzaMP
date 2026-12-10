@@ -7,7 +7,7 @@ namespace ForzaMP.Core.Net;
 /// <summary>
 /// One thing the launcher asks the game to do about its lobby seat (docs/HOOK.md §4.2 A4, docs/contracts/LAUNCHER_API.md "Lobby
 /// move-in"). <c>move</c>: the launcher seated the player in a new lobby (<c>via</c> <c>join</c>: a friend's, <c>invite</c>: an
-/// accepted invite); the game goes there with its own matchmaking. <c>leave</c>: the launcher left the lobby; the game goes to its
+/// accepted invite, <c>pin</c>: a private lobby's PIN); the game goes there with its own matchmaking. <c>leave</c>: the launcher left the lobby; the game goes to its
 /// single-player world. No secret is in it: the seat's <c>grantId</c> and <c>udpKey</c> stay on <c>POST /local/v1/seat</c>.
 /// </summary>
 internal sealed record LobbyIntent(long Seq, string Action, string Via, string? Game, string? LobbyId, string? Activity, string? Kind,

@@ -70,6 +70,17 @@ public sealed partial class OverlayViewModel
         }
     }
 
+    /// <summary>"048 291": the private lobby's PIN, for its members to pass on; "" without one.</summary>
+    public string LobbyPinText => Launcher.Lobby is { IsPrivate: true, Pin: { } pin } ? LobbyPin.Spaced(pin) : "";
+
+    /// <summary>Join with a PIN shows (<see cref="InviteRules.PinShown"/>).</summary>
+    public bool JoinPinShown => InviteRules.PinShown(Launcher.Lobby, LobbySeated, Launcher.SessionGame);
+
+    public bool ShowLobbyButtons => InviteShown || JoinPinShown;
+
+    /// <summary>Join with a PIN: the on-screen keyboard's digits (a real keyboard types into it too), OK joins.</summary>
+    public ICommand JoinPinCommand { get; private set; } = null!;
+
     /// <summary>Leave Lobby (asked first).</summary>
     public ICommand LeaveLobbyCommand { get; private set; } = null!;
 
@@ -81,6 +92,8 @@ public sealed partial class OverlayViewModel
     private void InitLobbyActions()
     {
         RenameLobbyCommand = RelayCommand.Async(RenameLobbyAsync, () => Launcher.Lobby.IsLeader && LobbyNameEdit.Trim() is { Length: > 0 } name && name != Launcher.Lobby.Name);
+        JoinPinCommand = new RelayCommand(() => Shell.OpenKeyboard(new KeyboardViewModel(Shell, S["overlay.lobby.join_pin_title"], "", LobbyPin.Length,
+            KeyboardCharset.Digits, masked: false, pin => RelayCommand.Async(() => Launcher.JoinByPinAsync(pin)).Execute(null))), () => JoinPinShown);
         LeaveLobbyCommand = RelayCommand.Async(LeaveLobbyAsync, () => Launcher.Lobby.InLobby);
         KickCommand = RelayCommand.Async(KickAsync, () => CanKick);
         _seenLobbyId = Launcher.Lobby.LobbyId;
@@ -111,6 +124,9 @@ public sealed partial class OverlayViewModel
         Raise(nameof(InviteShown));
         Raise(nameof(CanInviteHere));
         Raise(nameof(InviteNotLeader));
+        Raise(nameof(LobbyPinText));
+        Raise(nameof(JoinPinShown));
+        Raise(nameof(ShowLobbyButtons));
     }
 
     private async Task RenameLobbyAsync()

@@ -86,6 +86,19 @@ public static class Notices
         _ => "ask_failed", // BARRED, GAME_MISMATCH, anything else
     }, name);
 
+    /// <summary>A refusal of a join by PIN as its notice.</summary>
+    public static Toast PinRefusal(string? code) => Lobby(code switch
+    {
+        "PIN_UNKNOWN" => "pin_unknown",
+        "LOBBY_FULL" => "pin_full",
+        "BARRED" => "pin_barred",
+        "GAME_MISMATCH" => "pin_game",
+        "PRIVATE_NOT_SERVED" => "pin_not_served",
+        "SESSION_REQUIRED" => "load_game",
+        "RATE_LIMITED" => "try_later",
+        _ => "pin_failed",
+    });
+
     /// <summary>A refusal of the leader's answer (§16.4) as its notice; <c>Drops</c>: the request's row goes.</summary>
     public static (Toast Notice, bool Drops) AnswerRefusal(string? code, string name) => code switch
     {

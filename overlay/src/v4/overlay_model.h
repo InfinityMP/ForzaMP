@@ -58,6 +58,10 @@ struct LobbyPane {
     bool seated = false, in_lobby = false, leader = false;
     bool has_invite = false, invite_enabled = false;
     std::string invite_label, invite_why;
+    bool has_pin = false; // a private lobby's PIN, as it is shown ("048 291")
+    std::string pin_label, pin_text, pin_caption;
+    Confirm join_pin; // Join with a PIN: the question is the number pad (absent: not offered)
+    std::string pin_erase;
     std::vector<LobbyPlayer> players;
     bool has_settings = false, invited_only = false;
     std::string settings_header, name_label, name, rename, io_label, io_caption;
@@ -255,6 +259,16 @@ inline bool ParseView(const char *data, size_t size, OverlayView &out) {
             p.invite_label = S(i, "label");
             p.invite_enabled = B(i, "enabled");
             p.invite_why = S(i, "why");
+        }
+        if (const Json *pin = O(l, "pin")) {
+            p.pin_label = S(pin, "label");
+            p.pin_text = S(pin, "text");
+            p.pin_caption = S(pin, "caption");
+            p.has_pin = !p.pin_text.empty();
+        }
+        if (const Json *join = O(l, "joinPin")) {
+            p.join_pin = ReadConfirm(join);
+            p.pin_erase = S(join, "erase", "Backspace");
         }
         if (const Json *players = A(l, "players")) {
             for (const Json &e : players->items) {

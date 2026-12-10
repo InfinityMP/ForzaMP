@@ -166,8 +166,10 @@ check(code == 0 and len(gates) == 8 and all(l.endswith(": ok") for l in gates),
       "the gate: the game reads the pad before, an idle pad while open and until the B that closed it is let go, the pad again after: "
       + " | ".join(gates))
 
-# 4a. out of a lobby: only its note (lobbies are made and found in the game; owner, 2026-11-24): nothing to make or list, no stop
+# 4a. out of a lobby: its note, and Join with a PIN where the launcher offers it (4e); without it nothing to press
 view = json.loads(fixtures["lobby-none"])
+check((view["lobby"].get("joinPin") or {}).get("label") == "Join with a PIN" and view["lobby"].get("pin") is None, "the launcher's view out of a lobby offers Join with a PIN")
+view["lobby"]["joinPin"] = None
 check("finder" not in view["lobby"] and view["lobby"]["note"].startswith("You're not in a lobby"),
       f"the launcher's view out of a lobby: no finder, its note ({view['lobby'].get('note')!r})")
 code, log, srv = run(json.dumps(view), ";".join(OPEN + [
@@ -231,6 +233,27 @@ code, log, srv = run(json.dumps(view), ";".join(OPEN + [
 check(code == 0 and srv.actions_named("acceptInvite") == [{"action": "acceptInvite", "args": {"id": "inv-here"}}],
       f"A on the pinned invite of the game played accepts it: {srv.actions_named('acceptInvite')}")
 check(not any("inv-there" in str(s.get("focus", "")) for s in oc.states(log)), "another game's invite has nothing to press (only its message)")
+
+# 4e. Join with a PIN: the number pad, by the pad, the keyboard and the mouse; a private lobby shows its PIN and offers no join
+private = json.loads(fixtures["lobby-leader"])["lobby"]
+check((private.get("pin") or {}).get("text") == "048 291" and private.get("joinPin") is None, f"a private lobby's view has its PIN and no join ({private.get('pin')})")
+PAD = OPEN + ["nav:Left", "nav:Down", "nav:Right", 'until:"focus":"lobby.joinPin":2000', "nav:Accept", 'until:"modal":"Join a private lobby":2000']
+code, log, srv = run(fixtures["lobby-none"], ";".join(PAD + [
+    # the controller: 1 2 3, X erases the 3, 5, then 6 9 8 on their own keys; the last digit takes the focus to Join
+    'until:"focus":"pad.key:1":1000', "nav:Accept", "nav:Right", "nav:Accept", "nav:Right", "nav:Accept", 'until:"padDigits":"3":1000', "nav:X", 'until:"padDigits":"2":1000',
+    "nav:Down", "nav:Left", 'until:"focus":"pad.key:5":1000', "nav:Accept", "nav:Right", "nav:Accept", "wait:300", f"shot:{out / 'actions-pin-pad.png'}",
+    "nav:Down", "nav:Accept", "nav:Left", "nav:Accept", 'until:"focus":"pad.join":1000', 'until:"padDigits":"6":1000', f"shot:{out / 'actions-pin-full.png'}",
+    "nav:Accept", 'until:"modal":"":2000', "wait:400"]))
+check(code == 0 and srv.actions_named("joinPin") == [{"action": "joinPin", "args": {"pin": "125698"}}], f"the controller types a PIN and joins: exit {code}, {srv.actions_named('joinPin')}")
+check("125698" not in log, "the PIN is in no log")
+code, log, srv = run(fixtures["lobby-none"], ";".join(PAD + [
+    # the keyboard: letters are no digits, Enter before the sixth digit does nothing, Backspace erases, a seventh digit is not taken
+    "type:0a48", 'until:"padDigits":"3":1000', "key:RETURN", "wait:200", 'until:"padDigits":"3":1000', "key:BACK", 'until:"padDigits":"2":1000', "type:82917", 'until:"padDigits":"6":1000',
+    "key:RETURN", 'until:"modal":"":2000', "wait:400",
+    # the mouse: two keys and Esc: nothing is sent
+    "mouse:move:@lobby.joinPin", "mouse:click:@lobby.joinPin", 'until:"padDigits":"0":2000', "mouse:move:@pad.key:7", "mouse:click:@pad.key:7", "mouse:click:@pad.key:0",
+    'until:"padDigits":"2":1000', "key:ESCAPE", 'until:"modal":"":2000', 'until:"focus":"lobby.joinPin":1000', "wait:300"]))
+check(code == 0 and srv.actions_named("joinPin") == [{"action": "joinPin", "args": {"pin": "048291"}}], f"the keyboard types a PIN; Esc sends nothing: exit {code}, {srv.actions_named('joinPin')}")
 
 # 4d. Quit Game, asked first (the launcher ends the game its own way)
 code, log, srv = run(fixtures["lobby-leader"], ";".join(OPEN + [

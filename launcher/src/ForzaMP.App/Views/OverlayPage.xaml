@@ -141,12 +141,28 @@
               <c:SmoothScrollViewer x:Name="LobbyGrid" Padding="50,6,48,40" EdgePadding="90" input:FocusNav.IsGroup="True"
                                     Visibility="{Binding PlayerOpen, Converter={StaticResource Conv.Visible}, ConverterParameter='!'}">
                 <StackPanel>
+                <!-- a private lobby's PIN: its members pass it on -->
+                <Border Background="{DynamicResource Brush.Surface}" CornerRadius="14" Height="132" Margin="12,0,12,18" HorizontalAlignment="Left" Padding="30,0"
+                        Visibility="{Binding LobbyPinText, Converter={StaticResource Conv.Visible}}">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="{Binding S[overlay.lobby.pin]}" Style="{StaticResource Text.Base}" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextMuted}" />
+                      <TextBlock Text="{Binding LobbyPinText}" Style="{StaticResource Text.Base}" FontSize="52" FontWeight="ExtraBold" Foreground="{DynamicResource Brush.Accent}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding S[overlay.lobby.pin_caption]}" Style="{StaticResource Text.Caption}" TextWrapping="Wrap" MaxWidth="620" VerticalAlignment="Center" Margin="36,0,0,0" />
+                  </StackPanel>
+                </Border>
                 <!-- Invite Friends: an FM5 private lobby, an FH2 lobby of any kind (owner, 2026-11-24); greyed with the reason where only the leader can invite -->
                 <StackPanel Orientation="Horizontal" Margin="12,0,12,14" input:FocusNav.IsGroup="True"
-                            Visibility="{Binding InviteShown, Converter={StaticResource Conv.Visible}}">
-                  <c:ConsoleButton Kind="Secondary" Height="80" Padding="30,0" Icon="{StaticResource Icon.UserPlus}"
-                                   Content="{Binding S[overlay.lobby.invite]}" Command="{Binding InviteFriendsCommand}" />
-                  <TextBlock Text="{Binding S[friends.why.not_leader]}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" Margin="24,0,0,0"
+                            Visibility="{Binding ShowLobbyButtons, Converter={StaticResource Conv.Visible}}">
+                  <c:ConsoleButton Kind="Secondary" Height="80" Padding="30,0" Icon="{StaticResource Icon.UserPlus}" Margin="0,0,14,0"
+                                   Content="{Binding S[overlay.lobby.invite]}" Command="{Binding InviteFriendsCommand}"
+                                   Visibility="{Binding InviteShown, Converter={StaticResource Conv.Visible}}" />
+                  <!-- Join with a PIN: out of a private lobby, in a game that has them -->
+                  <c:ConsoleButton Kind="Secondary" Height="80" Padding="30,0" Icon="{StaticResource Icon.Lock}"
+                                   Content="{Binding S[overlay.lobby.join_pin]}" Command="{Binding JoinPinCommand}"
+                                   Visibility="{Binding JoinPinShown, Converter={StaticResource Conv.Visible}}" />
+                  <TextBlock Text="{Binding S[friends.why.not_leader]}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" Margin="10,0,0,0"
                              Visibility="{Binding InviteNotLeader, Converter={StaticResource Conv.Visible}}" />
                 </StackPanel>
                 <ItemsControl ItemsSource="{Binding Cards}" Focusable="False">

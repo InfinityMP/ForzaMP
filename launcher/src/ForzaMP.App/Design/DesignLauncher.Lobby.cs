@@ -69,6 +69,7 @@ public sealed partial class DesignLauncher
                     {
                         Activity = "freeroam",
                         Leader = players[0].Gamertag, // the leader comes first
+                        Pin = "048291",
                     };
             }
         }
@@ -100,6 +101,19 @@ public sealed partial class DesignLauncher
         {
             Change(() => _privateName = name);
         }
+    }
+
+    /// <summary>The demo's one private lobby is Juniper's; any PIN but its own is unknown.</summary>
+    public async Task JoinByPinAsync(string pin)
+    {
+        await Pause(300).ConfigureAwait(false);
+        if (pin != "048291")
+        {
+            Notice(Notices.PinRefusal(LobbyPin.Valid(pin) ? "PIN_UNKNOWN" : null));
+            return;
+        }
+        Change(() => _lobbyKind = DemoLobby.PrivateGuest);
+        Notice(Notices.Lobby("move_invite"));
     }
 
     public async Task LeaveLobbyAsync()

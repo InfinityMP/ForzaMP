@@ -172,6 +172,9 @@ public interface ILauncher : IAsyncDisposable
     /// <summary>The leader renames the lobby, or changes who can join (null: unchanged).</summary>
     Task SetLobbyAsync(string? name, bool? invitedOnly) => Task.CompletedTask;
 
+    /// <summary>Joins the private lobby whose PIN this is (6 digits); how it went is a notice.</summary>
+    Task JoinByPinAsync(string pin) => Task.CompletedTask;
+
     /// <summary>Leaves the lobby the player is in.</summary>
     Task LeaveLobbyAsync() => Task.CompletedTask;
 

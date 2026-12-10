@@ -67,17 +67,20 @@ public sealed partial class Launcher
         }
         return moved.Reason switch
         {
-            "started" => Notices.Lobby(i.Via == "invite" ? "move_invite" : "move_started"),
+            "started" => Notices.Lobby(i.Via is "invite" or "pin" ? "move_invite" : "move_started"),
             "already" => null,
-            "manual" => i.Via == "invite" ? Notices.Invite("invite_joining") : Notices.Lobby(i.Activity switch
-            {
-                "carmeet" => "move_manual_carmeet",
-                "roadtrip" => "move_manual_roadtrip",
-                _ => "move_manual",
-            }),
+            "manual" => i.Via == "invite" ? Notices.Invite("invite_joining") : ManualMove(i.Activity),
             "in_event" => Notices.Lobby("move_in_event"),
             "not_ready" => Notices.Lobby("move_not_ready"),
             _ => Notices.Lobby("move_failed"), // failed, timeout
         };
     }
+
+    /// <summary>The seat is kept and the player goes to it from the game's own menu: which one, by the lobby's activity.</summary>
+    internal static Toast ManualMove(string? activity) => activity == "race" ? Notices.Invite("invite_joining") : Notices.Lobby(activity switch
+    {
+        "carmeet" => "move_manual_carmeet",
+        "roadtrip" => "move_manual_roadtrip",
+        _ => "move_manual",
+    });
 }

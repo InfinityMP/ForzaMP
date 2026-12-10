@@ -40,6 +40,17 @@ public sealed record LobbyPlayer(string Gamertag, bool IsYou, LobbyFriendState F
     public string? Xuid { get; init; }
 }
 
+/// <summary>The shape of a private lobby's PIN.</summary>
+public static class LobbyPin
+{
+    public const int Length = 6;
+
+    public static bool Valid(string? pin) => pin is { Length: Length } && pin.All(char.IsAsciiDigit);
+
+    /// <summary>"048 291": how a page shows it.</summary>
+    public static string Spaced(string pin) => Valid(pin) ? pin[..3] + " " + pin[3..] : "";
+}
+
 /// <summary>The player's lobby seat ended (<c>ended</c> of the roster, for 60 s): <paramref name="Reason"/> is <c>left</c>, <c>kicked</c>, <c>lobby_ended</c> or <c>expired</c>.</summary>
 public sealed record LobbyEnded(string LobbyId, string Reason, DateTimeOffset At)
 {
@@ -74,6 +85,12 @@ public sealed record LobbyView(bool InLobby, string? LobbyId, string? Name, Lobb
     /// <summary>A private lobby's <c>friends</c> or <c>invited</c>, as the roster says (CR-S166); null for an open lobby or an older server.</summary>
     public string? WhoCanJoin { get; init; }
 
+    /// <summary>
+    /// A private lobby's PIN (6 digits, made by the server; the roster gives it to its members only): who types it joins. Null for an
+    /// open lobby or an older server. It opens the lobby: never logged (<see cref="PrintMembers"/> leaves it out).
+    /// </summary>
+    public string? Pin { get; init; }
+
     /// <summary>The lobby's activity (<c>freeroam</c>, <c>carmeet</c>, <c>roadtrip</c>, <c>race</c>), when the server said.</summary>
     public string? Activity { get; init; }
 
@@ -90,10 +107,17 @@ public sealed record LobbyView(bool InLobby, string? LobbyId, string? Name, Lobb
     public bool IsLeader => IsPrivate && Leader is { } leader
         && Players.Any(p => p.IsYou && string.Equals(p.Gamertag, leader, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>What <c>ToString</c> says of it: never the PIN.</summary>
+    private bool PrintMembers(System.Text.StringBuilder text)
+    {
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{LobbyId}, {Kind}, {Activity}, {Players.Count} of {Capacity}");
+        return true;
+    }
+
     // Records compare their lists by reference: two rosters with the same players are the same view.
     public bool Equals(LobbyView? other) =>
         other is not null && InLobby == other.InLobby && LobbyId == other.LobbyId && Name == other.Name && Kind == other.Kind && Capacity == other.Capacity
-        && Activity == other.Activity && Leader == other.Leader && Ended == other.Ended && Players.SequenceEqual(other.Players);
+        && Activity == other.Activity && Leader == other.Leader && Pin == other.Pin && WhoCanJoin == other.WhoCanJoin && Ended == other.Ended && Players.SequenceEqual(other.Players);
 
     public override int GetHashCode() => HashCode.Combine(InLobby, LobbyId, Name, Kind, Capacity, Leader, Players.Count);
 }

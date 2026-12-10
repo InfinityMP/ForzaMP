@@ -290,6 +290,16 @@ public static class InviteRules
     /// <summary>The player can invite now: <see cref="InviteShown"/>, and a private lobby is theirs to lead (the server's rule).</summary>
     public static bool CanInvite(LobbyView lobby, string? game) => InviteShown(lobby, game) && (!lobby.IsPrivate || lobby.IsLeader);
 
+    /// <summary>
+    /// Join with a PIN is offered: a game session holds a seat, the game played has private lobbies (<see cref="Kinds"/>), and the
+    /// player is in none now (an open lobby is fine: the join moves them).
+    /// </summary>
+    public static bool PinShown(LobbyView lobby, bool seated, string? game)
+    {
+        ArgumentNullException.ThrowIfNull(lobby);
+        return seated && !lobby.IsPrivate && Allows(game, isPrivate: true);
+    }
+
     private static bool Is(string? game, string key) => string.Equals(game, key, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The Invite pill of <paramref name="friend"/> in the overlay (<paramref name="game"/>: the game being played).</summary>

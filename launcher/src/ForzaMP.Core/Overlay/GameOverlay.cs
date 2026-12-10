@@ -426,6 +426,17 @@ public sealed class GameOverlay
             you = T("overlay.lobby.you"),
             // an FM5 private lobby, an FH2 lobby of any kind; greyed with the reason where only the leader can invite
             invite = InviteRules.InviteShown(lobby, game) ? new { label = T("overlay.lobby.invite"), enabled = canInvite, why = canInvite ? "" : T("friends.why.not_leader") } : null,
+            // a private lobby's PIN, for its members to pass on; out of one, Join with a PIN (a game with private lobbies, seated)
+            pin = lobby is { IsPrivate: true, Pin: { } pin } ? new { label = T("overlay.lobby.pin"), text = LobbyPin.Spaced(pin), caption = T("overlay.lobby.pin_caption") } : null,
+            joinPin = InviteRules.PinShown(lobby, seated, game) ? new
+            {
+                label = T("overlay.lobby.join_pin"),
+                title = T("overlay.lobby.join_pin_title"),
+                body = T("overlay.lobby.join_pin_body"),
+                yes = T("overlay.lobby.join_pin_yes"),
+                no = T("common.cancel"),
+                erase = T("keyboard.backspace"),
+            } : null,
             players,
             settings = leader ? new
             {
@@ -836,6 +847,22 @@ public sealed class GameOverlay
                 }
                 return await RunAsync("setInvitedOnly", () => l.SetLobbyAsync(null, on), cancel).ConfigureAwait(false);
             }
+            case "joinPin":
+            {
+                // one PIN at a time (busy): its answer is a notice, as a friend's Join
+                var pin = Arg("pin");
+                if (!LobbyPin.Valid(pin))
+                {
+                    return Invalid("pin: 6 digits");
+                }
+                if (!InviteRules.PinShown(lobby, seated, l.SessionGame))
+                {
+                    var notice = Notices.Lobby(!seated ? "load_game" : lobby.IsPrivate ? "pin_in_private" : "pin_not_served");
+                    Notify(notice);
+                    return Refused(notice.Body);
+                }
+                return await RunAsync("joinPin", () => l.JoinByPinAsync(pin), cancel).ConfigureAwait(false);
+            }
             case "leaveLobby":
                 if (!lobby.InLobby)
                 {
@@ -1027,7 +1054,7 @@ public sealed class GameOverlay
                     }
                 }, cancel).ConfigureAwait(false);
             default:
-                return Invalid("action: show, renameLobby, setInvitedOnly, leaveLobby, kick, befriend, "
+                return Invalid("action: show, renameLobby, setInvitedOnly, joinPin, leaveLobby, kick, befriend, "
                     + "addFriend, acceptFriend, declineFriend, cancelRequest, removeFriend, joinFriend, invite, acceptInvite, allowJoin, declineJoin, report or quitGame");
         }
     }

@@ -776,6 +776,7 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             Leader = v.At("leader").Str() is { Length: > 0 } leader ? leader : null,
             Ended = ended,
             WhoCanJoin = v.At("whoCanJoin").Str() is { Length: > 0 } who ? who : null,
+            Pin = v.At("pin").Str() is { } pin && LobbyPin.Valid(pin) ? pin : null,
         };
         return (cursor, view, ParseSeat(v.At("seat")));
     }
@@ -828,6 +829,13 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             return ParseRequest(v.At("request")) is { } request ? new JoinOutcome(null, request) : throw ApiException.Transient(Strings.BadAnswerWhy("not a join request"));
         }
         return ParseSeat(v.At("seat")) is { } seat ? new JoinOutcome(seat, null) : throw ApiException.Transient(Strings.BadAnswerWhy("not a lobby seat"));
+    }
+
+    /// <summary><c>POST /seat/v1/lobby/pin</c>: the private lobby of that PIN seats the player, with no ask.</summary>
+    public async Task<LobbySeat> JoinByPinAsync(string token, string pin, CancellationToken cancel)
+    {
+        var v = await FriendlyAsync(HttpMethod.Post, "/seat/v1/lobby/pin", new { pin }, token, Timeout, cancel, scoped: true).ConfigureAwait(false);
+        return ParseSeat(v.At("seat")) ?? throw ApiException.Transient(Strings.BadAnswerWhy("not a lobby seat"));
     }
 
     /// <summary><c>PATCH /seat/v1/lobby</c> (the leader): the lobby's name and who can join; what is null stays.</summary>

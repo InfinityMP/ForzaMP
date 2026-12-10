@@ -21,7 +21,8 @@
 //   dismisses it; the wheel and a drag scroll the viewer under it (and the focus no longer pulls it back until it moves); the back
 //   button is B. input.cpp keeps all of it from the game.
 // - Text: the game window's keyboard types into a field while it is being edited (A or Enter on it). The on-screen keyboard is
-//   step 2; with only a pad, a field says that typing needs a keyboard for now.
+//   step 2; with only a pad, a field says that typing needs a keyboard for now. A lobby's PIN has its own number pad: the controller
+//   and the mouse press its keys (X erases), the keyboard types the digits.
 // - The columns (owner, 2026-11-24): Invite friend and a player's gamercard, half the screen wide over the dimmed game, sliding up
 //   from below the screen to its top edge (and back down on B), the content on top and the page's rule and hint bar at the bottom.
 //   The game's own Invite friends and PLAYER DETAILS open them alone over the game (the 4.0 hook: fi_overlay_v4_open; B closes the
@@ -251,7 +252,11 @@ struct Modal {
     std::string bottom;
     std::function<void()> on_bottom;
     std::string back_focus; // where the focus goes when it closes
+    // Join with a PIN: the number pad (actions is empty then)
+    bool pad = false, pad_typed = false; // pad_typed: the last key was a digit of the keyboard (Enter then never presses the focused key)
+    std::string pin, pad_yes, pad_erase;
 };
+constexpr size_t kPinDigits = 6;
 
 struct Scroll {
     float offset = 0, target = 0;
@@ -804,6 +809,50 @@ void Ask(const std::string &title, const std::string &body, const std::string &y
     g_ui.focus_at = GetTickCount64();
 }
 
+// ---------------------------------------------------------------- the number pad (Join with a PIN)
+void FocusPad(const std::string &id) {
+    if (g_ui.focus == id) return;
+    g_ui.focus = id;
+    g_ui.focus_at = GetTickCount64();
+}
+
+void PadDigit(char digit) {
+    Modal &m = g_ui.modal;
+    if (!m.open || !m.pad || m.pin.size() >= kPinDigits) return;
+    m.pin += digit;
+    if (m.pin.size() == kPinDigits) FocusPad("pad.join"); // the last digit: the next A (or Enter) joins
+}
+
+void PadErase() {
+    Modal &m = g_ui.modal;
+    if (!m.open || !m.pad || m.pin.empty()) return;
+    m.pin.pop_back();
+    if (g_ui.focus == "pad.join") FocusPad("pad.key:5"); // Join takes nothing until the PIN is whole again
+}
+
+void PadJoin() {
+    if (!g_ui.modal.open || !g_ui.modal.pad || g_ui.modal.pin.size() != kPinDigits) return;
+    const std::string pin = g_ui.modal.pin;
+    CloseModal();
+    g_ui.modal.pin.clear();
+    Act("joinPin", Args({Str("pin", pin)})); // how it went is the launcher's toast, and its view
+}
+
+void OpenPad(const Confirm &q, const std::string &erase) {
+    Modal m;
+    m.open = m.pad = true;
+    m.title = q.title;
+    m.body = q.body;
+    m.back_focus = g_ui.focus;
+    m.pad_yes = q.yes;
+    m.pad_erase = erase;
+    m.bottom = q.no;
+    m.on_bottom = [] { CloseModal(); };
+    g_ui.modal = std::move(m);
+    g_ui.focus = "pad.key:1";
+    g_ui.focus_at = GetTickCount64();
+}
+
 void EndEdit(bool keep, bool submit) {
     if (g_ui.edit_id.empty()) return;
     const std::string text = keep ? g_ui.edit_text : g_ui.edit_before;
@@ -1089,6 +1138,30 @@ void ProcessInputs() {
         }
         g_ui.keyboard = in.keyboard;
         g_ui.hands = in.keyboard ? Hands::Keyboard : Hands::Gamepad;
+        if (g_ui.modal.open && g_ui.modal.pad && in.kind != Input::NavIn) { // the number pad has the keyboard
+            if (in.kind == Input::CharIn) {
+                if (in.value < '0' || in.value > '9') continue;
+                PadDigit(static_cast<char>(in.value));
+                g_ui.modal.pad_typed = true;
+                continue;
+            }
+            const bool typed = g_ui.modal.pad_typed;
+            g_ui.modal.pad_typed = false;
+            switch (in.value) {
+            case VK_BACK: PadErase(); g_ui.modal.pad_typed = typed; break;
+            case VK_ESCAPE: HandleNav(Nav::Back); break;
+            case VK_RETURN:
+                if (typed && g_ui.modal.pin.size() != kPinDigits) g_ui.modal.pad_typed = true; // not whole yet: nothing is pressed
+                else HandleNav(Nav::Accept);
+                break;
+            case VK_UP: HandleNav(Nav::Up); break;
+            case VK_DOWN: HandleNav(Nav::Down); break;
+            case VK_LEFT: HandleNav(Nav::Left); break;
+            case VK_RIGHT: HandleNav(Nav::Right); break;
+            default: g_ui.modal.pad_typed = typed; break;
+            }
+            continue;
+        }
         if (in.kind == Input::NavIn) HandleNav(static_cast<Nav>(in.value));
         else if (in.kind == Input::CharIn) TypeChar(static_cast<uint32_t>(in.value));
         else if (in.kind == Input::KeyIn && !g_ui.edit_id.empty()) {
@@ -1288,7 +1361,8 @@ void DrawHintBar(float x0, float x1, float icon_x, float right, const std::vecto
 void DrawHints(const OverlayView &v) {
     std::vector<std::pair<char, std::string>> hints;
     const bool friends_pane = g_ui.entry == "friends" && InPane() && !g_ui.modal.open;
-    if (g_ui.modal.open) hints = {{'B', v.text.back}, {'A', v.text.ok}};
+    if (g_ui.modal.open && g_ui.modal.pad && !g_ui.keyboard) hints = {{'X', g_ui.modal.pad_erase}, {'B', v.text.back}, {'A', v.text.ok}};
+    else if (g_ui.modal.open) hints = {{'B', v.text.back}, {'A', v.text.ok}};
     else if (!g_ui.edit_id.empty()) hints = {{'B', v.text.cancel}, {'A', v.text.ok}};
     else if (friends_pane) {
         // Y and X only for a friend that has them (the launcher decides: no hint, no button, where it would fail)
@@ -1393,7 +1467,25 @@ void DrawLobby(const OverlayView &v, float dt) {
     Region r = BeginScroll("lobby", top, bottom, g_p.W - 72);
     const float off = ScrollOffset("lobby");
     float y = top + 6 - off;
+    // a private lobby's PIN: its members pass it on
+    if (l.has_pin) {
+        const float x0 = cx0 + 12, h = 132, left = std::max(TextW(Weight::SemiBold, 22, l.pin_label), TextW(Weight::ExtraBold, 52, l.pin_text));
+        const auto caption = Lines(Weight::Regular, 25, l.pin_caption, std::min(620.0f, cx1 - 12 - x0 - 30 - left - 36 - 30));
+        float cw = 0;
+        for (const auto &line : caption) cw = std::max(cw, TextW(Weight::Regular, 25, line));
+        RectFill(x0, y, x0 + 30 + left + 36 + cw + 30, y + h, p.surface, 14);
+        const float ty = y + (h - (22 + 52) * kLine) / 2;
+        Text(Weight::SemiBold, 22, x0 + 30, ty, p.text_muted, l.pin_label);
+        Text(Weight::ExtraBold, 52, x0 + 30, ty + 22 * kLine, p.accent, l.pin_text);
+        float ly = y + (h - caption.size() * 36.0f) / 2;
+        for (const auto &line : caption) {
+            Text(Weight::Regular, 25, x0 + 30 + left + 36, ly, p.text_muted, line);
+            ly += 36;
+        }
+        y += h + 18;
+    }
     // Invite Friends: an FM5 private lobby, an FH2 lobby of any kind (the launcher says; greyed with the reason where only the leader can)
+    float bx = cx0 + 12;
     if (l.has_invite) {
         ButtonSpec invite;
         invite.id = "lobby.invite";
@@ -1404,10 +1496,24 @@ void DrawLobby(const OverlayView &v, float dt) {
         invite.pad = 30;
         invite.enabled = l.invite_enabled;
         const float w = Button(invite, cx0 + 12, y, [] { OpenColumn(Column::Invite, "", false); });
+        bx += w + 14;
         if (!l.invite_why.empty())
             TextFit(Weight::Regular, 25, cx0 + 12 + w + 24, y + (80 - 25 * kLine) / 2, p.text_muted, l.invite_why, cx1 - cx0 - w - 60);
-        y += 80 + 14;
     }
+    // Join with a PIN: out of a private lobby, in a game that has them (the launcher says)
+    if (l.join_pin.present) {
+        ButtonSpec join;
+        join.id = "lobby.joinPin";
+        join.kind = Kind::Secondary;
+        join.icon = "lock";
+        join.label = l.join_pin.label;
+        join.height = 80;
+        join.pad = 30;
+        join.enabled = !v.Busy("joinPin");
+        const Confirm q = l.join_pin;
+        Button(join, bx, y, [q, erase = l.pin_erase] { OpenPad(q, erase); });
+    }
+    if (l.has_invite || l.join_pin.present) y += 80 + 14;
     // the players as gamercards, the player first
     if (!l.players.empty()) {
         const int per_row = std::max(1, static_cast<int>((cx1 - cx0) / 274));
@@ -2062,6 +2168,58 @@ void DrawColumn(const OverlayView &v, float k, float dt) {
 }
 
 // ---------------------------------------------------------------- the modal (c:ModalHost)
+constexpr float kPadTop = 26, kPadBox = 92, kPadKey = 84, kPadGap = 12, kPadW = 200;
+
+// The number pad under the modal's text: the six digits, 1 to 9, and erase, 0, Join. X erases from any of them.
+void DrawPad(const Modal &m, float y) {
+    const OverlayPalette &p = g_p.pal;
+    const size_t first = g_ui.stops.size();
+    y += kPadTop;
+    const float bw = 76, gap = 12, split = 18; // the digits in two groups of three, as the PIN is shown
+    float x = (g_p.W - (kPinDigits * bw + (kPinDigits - 1) * gap + split)) / 2;
+    for (size_t i = 0; i < kPinDigits; ++i) {
+        RectFill(x, y, x + bw, y + kPadBox, p.surface, 12);
+        const bool next = i == m.pin.size();
+        RectLine(x, y, x + bw, y + kPadBox, next ? p.accent : p.outline, 12, next ? 4.0f : 2.5f);
+        if (i < m.pin.size()) {
+            const std::string digit(1, m.pin[i]);
+            Text(Weight::ExtraBold, 48, x + (bw - TextW(Weight::ExtraBold, 48, digit)) / 2, y + (kPadBox - 48 * kLine) / 2, p.text, digit);
+        }
+        x += bw + gap + (i == 2 ? split : 0);
+    }
+    y += kPadBox + kPadTop;
+    const float left = (g_p.W - (3 * kPadW + 2 * kPadGap)) / 2;
+    for (int i = 0; i < 12; ++i) {
+        ButtonSpec b;
+        b.width = kPadW;
+        b.height = kPadKey;
+        b.area = kModal;
+        b.kind = Kind::Secondary;
+        b.em = 38;
+        std::function<void()> press;
+        if (i == 9) {
+            b.id = "pad.erase";
+            b.label = m.pad_erase;
+            b.em = 26;
+            press = [] { PadErase(); };
+        } else if (i == 11) {
+            b.id = "pad.join";
+            b.label = m.pad_yes;
+            b.em = 30;
+            b.kind = Kind::Primary;
+            b.enabled = m.pin.size() == kPinDigits;
+            press = [] { PadJoin(); };
+        } else {
+            const char digit = i == 10 ? '0' : static_cast<char>('1' + i);
+            b.label = std::string(1, digit);
+            b.id = "pad.key:" + b.label;
+            press = [digit] { PadDigit(digit); };
+        }
+        Button(b, left + (i % 3) * (kPadW + kPadGap), y + (i / 3) * (kPadKey + kPadGap), press);
+    }
+    for (size_t i = first; i < g_ui.stops.size(); ++i) g_ui.stops[i].on_x = [] { PadErase(); };
+}
+
 void DrawModal() {
     const OverlayPalette &p = g_p.pal;
     Modal &m = g_ui.modal;
@@ -2070,15 +2228,17 @@ void DrawModal() {
     const float inner = w - 224;
     const auto title = Lines(Weight::Regular, 34, m.title, inner);
     const auto body = Lines(Weight::Regular, 27, m.body, inner - 20);
-    float h = 88 + title.size() * 34 * kLine;
+    const float head = m.pad ? 48.0f : 88.0f; // the pad is tall: less air above its title
+    float h = head + title.size() * 34 * kLine;
     if (!m.body.empty()) h += 12 + body.size() * 40;
     if (!m.actions.empty()) h += 40 + m.actions.size() * (88 + 16);
-    h += 56;
+    if (m.pad) h += kPadTop + kPadBox + kPadTop + 4 * kPadKey + 3 * kPadGap;
+    h += m.pad ? 40 : 56;
     const float bottom_h = m.bottom.empty() ? 0.0f : 112.0f;
     const float y0 = (g_p.H - h - bottom_h) / 2;
     RectFill(x0, y0, x1, y0 + h + bottom_h, p.modal, 14);
     g_ui.modal_x0 = x0, g_ui.modal_y0 = y0, g_ui.modal_x1 = x1, g_ui.modal_y1 = y0 + h + bottom_h; // a tap beside it dismisses it
-    float y = y0 + 88;
+    float y = y0 + head;
     for (const auto &line : title) {
         Text(Weight::Regular, 34, x0 + 112, y, p.text, line);
         y += 34 * kLine;
@@ -2090,6 +2250,7 @@ void DrawModal() {
             y += 40;
         }
     }
+    if (m.pad) DrawPad(m, y);
     if (!m.actions.empty()) {
         y += 40;
         for (size_t i = 0; i < m.actions.size(); ++i) {
@@ -2298,6 +2459,7 @@ void DrawOverlay(float width, float height, float dt) {
     g_p.alpha = EaseOut(alpha);
     g_p.pal = v.palette;
     if (open) ProcessInputs();
+    if (u.edit_id.empty()) g_typing = open && u.modal.open && u.modal.pad; // the number pad takes the keyboard's digits while it is up
     u.ring_angle = static_cast<float>(now % 5000) / 5000.0f * 6.2831853f;
     if (!u.edit_id.empty() && !FindStop(u.edit_id)) EndEdit(true, false); // its field is gone
     // under the mouse (while it shows): Brush.Hover on that stop or hint this frame
@@ -2401,7 +2563,8 @@ extern "C" __declspec(dllexport) uint32_t fi_overlay_v4_state(char *out, uint32_
             (g_ui.column_closing ? "true" : "false") + ",\"card\":\"" + v4::JsonText(g_ui.card) + "\",\"search\":\"" +
             v4::JsonText(g_ui.edit_id == "col.search" ? g_ui.edit_text : g_ui.search) + "\",\"columnTop\":" +
             std::to_string(g_ui.column == Column::None ? -1 : static_cast<int>(std::lround(g_ui.column_top * g_p.s))) + ",\"modal\":\"" +
-            v4::JsonText(g_ui.modal.open ? g_ui.modal.title : "") + "\",\"editing\":\"" + v4::JsonText(g_ui.edit_id) + "\"";
+            v4::JsonText(g_ui.modal.open ? g_ui.modal.title : "") + "\",\"padDigits\":\"" +
+            std::to_string(g_ui.modal.open && g_ui.modal.pad ? static_cast<int>(g_ui.modal.pin.size()) : -1) + "\",\"editing\":\"" + v4::JsonText(g_ui.edit_id) + "\"";
     // the mouse: what is in the player's hands, what is under the cursor (and whether it is drawn), the viewers' offsets, and where
     // each stop and hint of the last frame is (its visible centre, in back-buffer pixels)
     text += std::string(",\"input\":\"") + (g_ui.hands == Hands::Mouse ? "mouse" : g_ui.hands == Hands::Keyboard ? "keyboard" : "gamepad") +
