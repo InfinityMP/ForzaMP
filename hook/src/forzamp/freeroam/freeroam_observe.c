@@ -300,7 +300,7 @@ FR_PARTY_REGISTER(6) FR_PARTY_REGISTER(7)
 #undef FR_PARTY_REGISTER
 
 /* W-10: Party statics(15946429) slot 6 (User.Users, &out action; called from 0x1417B57A0 by the
-   party manager, FUN_141791000) is an action on the local users' party. Azimuth's action fails with
+   party manager, 0x141791000) is an action on the local users' party. Azimuth's action fails with
    0x800704cf (ERROR_NETWORK_UNREACHABLE; F-5, the "MATCHMAKING..." screen of a private host). The
    game's own end of that action is its completion: the party manager resets its party state
    (game+0x17adf10) and a search waiting for its ticket deletes it and leaves its own session

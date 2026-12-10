@@ -1,5 +1,4 @@
-//! The player card's badge and title ids (T-PD-S5, `fh2/card-ids.json`;
-//! docs/web/PLAY_STATS_BOARDS_V2_METHOD.md): `currentBadgeId` and `currentPlayerTitleId` are
+//! The player card's badge and title ids (`fh2/card-ids.json`, the ids only): `currentBadgeId` and `currentPlayerTitleId` are
 //! `List_BadgeAndTitleUnlocks.UnlockId`s (one id space, 1 to 460, not contiguous): 377 rows have a
 //! badge, 329 a title. The game resolves either with `WHERE UnlockId = %d` and falls back to
 //! `UnlockId = 1` for a row it does not find ([`FALLBACK`]). Only the ids are read here; owning

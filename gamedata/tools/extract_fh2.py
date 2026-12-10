@@ -93,7 +93,7 @@ def tracks_table(path):
         return lsb2(z.read("Tracks.str"))
 
 
-# PartEnum -> gamedb table, as the parts shop resolves it (F_1402cebc0: 0-42 from the game's name
+# PartEnum -> gamedb table, as the parts shop resolves it (0x1402cebc0: 0-42 from the game's name
 # table at 0x142e797f0, 43 special-cased to List_Wheels; hardcore-save-fields.md §3.3).
 PART_TABLES = [
     "List_UpgradeEngine",

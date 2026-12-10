@@ -64,7 +64,7 @@ pub const MAX_LISTED: u64 = 256 << 20;
 /// list, its ids or its buckets (the service sent them). They are the Beta's 46 texts of the
 /// share screen's `Storefront.str`, with our own ids (position + 1, never reordered) and buckets;
 /// FH3's is a byte copy of FH2's, every text being in FH3's own `Storefront.str` too.
-pub const TABLES: [(&str, &[u8]); 13] = [
+pub const TABLES: [(&str, &[u8]); 10] = [
     (
         "fh2/car-names.json",
         include_bytes!("../../../../gamedata/fh2/car-names.json"),
@@ -82,24 +82,12 @@ pub const TABLES: [(&str, &[u8]); 13] = [
         include_bytes!("../../../../gamedata/fh2/economy.json"),
     ),
     (
-        "fh2/gate-confirmations.json",
-        include_bytes!("../../../../gamedata/fh2/gate-confirmations.json"),
-    ),
-    (
         "fh2/gate-tables.json",
         include_bytes!("../../../../gamedata/fh2/gate-tables.json"),
     ),
     (
-        "fh2/stats-boards-v2.json",
-        include_bytes!("../../../../gamedata/fh2/stats-boards-v2.json"),
-    ),
-    (
-        "fh2/stats-extras.json",
-        include_bytes!("../../../../gamedata/fh2/stats-extras.json"),
-    ),
-    (
-        "fh2/stats-layout.json",
-        include_bytes!("../../../../gamedata/fh2/stats-layout.json"),
+        "fh2/pi-bands.json",
+        include_bytes!("../../../../gamedata/fh2/pi-bands.json"),
     ),
     (
         "fh2/storefront-keywords.json",

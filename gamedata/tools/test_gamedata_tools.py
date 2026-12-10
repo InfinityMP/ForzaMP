@@ -65,7 +65,7 @@ class BuildTest(unittest.TestCase):
     def test_every_file_the_server_reads_is_listed_once(self):
         files = build.BUILT + build.MANUAL
         self.assertEqual(len(files), len(set(files)))
-        self.assertEqual(len(files), 19)
+        self.assertEqual(len(files), 16)
 
     def test_missing_files_stop_the_build(self):
         with tempfile.TemporaryDirectory() as d:

@@ -7,7 +7,7 @@
 
 /* 2x MSAA liveries on Azimuth 0.9.6 to 0.9.9: their mask helper does not recognise two samples
    and selects the wrong fragment bits; the patch below (as the hook had it up to
-   0.2.74+fh2online.58) makes it do both. 0.9.10 rewrote the helper (FUN_14014bde0: the 2x, 4x
+   0.2.74+fh2online.58) makes it do both. 0.9.10 rewrote the helper (0x14014bde0: the 2x, 4x
    and 8x FMASK views, quality levels included), so there is nothing to patch there. These host
    bytes are not the player's ExtraOptions' business on those builds: ExtraOptions 0.2.98 refuses
    any azimuth.exe but 0.9.10's (adapters/azimuth.c arm_loader), so it never runs where this
@@ -82,14 +82,14 @@ static const HostPatchSet mask_patch_set_099 = {0x13dc40,
    CreatePlacementTexture2D (vtable +0x200) for a 4096x4096 R8G8B8A8_UNORM_SRGB texture with 13
    mips, no bind flags and CPU read (desc 4096, 4096, 13, 1, 29, 1, 0, 0, 0, 0x20000, 0), placed
    in its own memory, and Azimuth stops the game ("requires GPU-write/CPU-map/unknown placement
-   semantics"; 0.9.9 FUN_140121c40, 0.9.7 FUN_1400ea0b0). Its second accepted profile is a
+   semantics"; 0.9.9 0x140121c40, 0.9.7 0x1400ea0b0). Its second accepted profile is a
    shader resource (bind flags 8, no CPU access, one sample, 1-15 mips, 1-2048 slices, usage
    0/1); the patch drops those two tests (the jne after cmp [desc+0x20],8 and after
    cmp [desc+0x24],0) so the texture is made as a placed shader resource instead.
    The game then copies the rendered livery into it on the GPU (context +0x548, at
    game+0x10ebb59) and waits for the GPU (a readback), and Azimuth stops on a "GPU write into a
    CPU-tiled title texture" (+0x128 of the texture set): in its copy check (0.9.9
-   FUN_1401a5760) and in its other GPU-write check (FUN_1401a4740). Those two jne go too, so
+   0x1401a5760) and in its other GPU-write check (0x1401a4740). Those two jne go too, so
    the copy happens on the GPU side. What the GPU writes may not reach the game's CPU copy, so a
    remote livery can look wrong, but the game goes on. Only 0.9.9 and 0.9.10 (the same bytes,
    moved) have the write patches, and the texture patch is applied only after them. */
@@ -106,7 +106,7 @@ static const HostPatchSet placement_patch_set_099 = {
     0x121e36, 0x15, placement_original_hash, placement_patched_hash,
     placement_patches, ARRAY_COUNT(placement_patches)};
 
-/* cmp qword [texture+0x128],0 / jne stop, in FUN_1401a4740 and FUN_1401a5760 (0.9.9) */
+/* cmp qword [texture+0x128],0 / jne stop, in 0x1401a4740 and 0x1401a5760 (0.9.9) */
 static const unsigned char tiled_nops[] = {0x90, 0x90};
 static const HostCodePatch tiled_patches[] = {{0x08, sizeof(tiled_nops), tiled_nops}};
 static const unsigned char tiled_write_original_hash[32] = {
@@ -127,7 +127,7 @@ static const HostPatchSet tiled_patch_sets_099[] = {
     {0x1a57ed, 0x0a, tiled_copy_original_hash, tiled_copy_patched_hash, tiled_patches,
      ARRAY_COUNT(tiled_patches)}};
 
-/* 0.9.10: FUN_14012f990, FUN_1401b8210, FUN_1401b9230 */
+/* 0.9.10: 0x14012f990, 0x1401b8210, 0x1401b9230 */
 static const HostPatchSet placement_patch_set_0910 = {
     0x12fb86, 0x15, placement_original_hash, placement_patched_hash,
     placement_patches, ARRAY_COUNT(placement_patches)};

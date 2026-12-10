@@ -20,7 +20,7 @@
    User for an Xbox Live token. Written to forzamp.log. */
 
 #define NET_TRACE_MAX_LINES 400
-/* The activation (0.9.7: FUN_14006da50) asks its providers (net_offsets) in order;
+/* The activation (0.9.7: 0x14006da50) asks its providers (net_offsets) in order;
    REGDB_E_CLASSNOTREG means "next". */
 typedef HRESULT (*NetActivationProvider)(const wchar_t *, const void *, void **);
 

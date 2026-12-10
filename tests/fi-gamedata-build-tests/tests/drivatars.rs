@@ -66,7 +66,7 @@ fn a_synthetic_cache_becomes_the_table_with_models_only() {
     assert_eq!(built.warnings.len(), 1, "{:?}", built.warnings);
     assert!(built.warnings[0].contains("2 built-in drivatars left out"));
     // Listed and checked like every other file.
-    assert_eq!(fi_gamedata::Dir::open(&out).unwrap().verify().unwrap(), 19);
+    assert_eq!(fi_gamedata::Dir::open(&out).unwrap().verify().unwrap(), 16);
     let text = std::fs::read_to_string(out.join(TABLE)).unwrap();
     // Never a shipped name or XUID.
     assert!(!text.contains(fx::SHIPPED_TAG));
@@ -121,7 +121,7 @@ fn a_synthetic_cache_becomes_the_table_with_models_only() {
     let again = build(&opts(&mount, &out)).unwrap();
     assert!(again.rebuilt);
     assert!(!out.join(TABLE).exists());
-    assert_eq!(fi_gamedata::Dir::open(&out).unwrap().verify().unwrap(), 18);
+    assert_eq!(fi_gamedata::Dir::open(&out).unwrap().verify().unwrap(), 15);
 }
 
 fn base(time_ratio: f64, time_ratio_time: f64) -> Value {

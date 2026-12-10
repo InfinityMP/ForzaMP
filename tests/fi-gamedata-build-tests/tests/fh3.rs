@@ -46,7 +46,7 @@ fn an_fh3_build_holds_its_schema_its_catalog_and_the_published_tables_only() {
     let out = tmp.path().join("out");
     let built = build(&fh3(&mount, &out)).unwrap();
     assert!(built.rebuilt);
-    assert_eq!(built.files.len(), 15, "{:?}", built.files);
+    assert_eq!(built.files.len(), 12, "{:?}", built.files);
     assert!(built.files.iter().any(|f| f == "fh3/xtsw-schema.json"));
     assert!(built.files.iter().any(|f| f == "fh3/catalog.json"));
     // FH3's published GetGameSettings table (S-FH3-3), copied as every published table.

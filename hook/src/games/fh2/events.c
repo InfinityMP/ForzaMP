@@ -8,8 +8,8 @@
    A relay with races on ([Events] Races=1) answers it: the event is granted or denied. Otherwise
    (an older relay, races off) the answer is given here after EV_ANSWER_WAIT_MS, as the game's own
    "someone else has it": the GameOptions' previous owner (the server, saved as the state starts)
-   is set back with the game's network owner setter (FUN_1417b24c0, which
-   for a locally owned object runs FUN_1417a7290: the owner set, the pending request dropped, the
+   is set back with the game's network owner setter (0x1417b24c0, which
+   for a locally owned object runs 0x1417a7290: the owner set, the pending request dropped, the
    change notified). The state then leaves by its OwnershipDenied branch, as it does when the
    server refuses, and the player is back in free roam; the launcher's overlay says why. */
 #include "../../forzamp/forzamp.h"
@@ -25,8 +25,8 @@
 #define EV_SET_OWNER_RVA 0x17b24c0u
 #define EV_SESSION_RVA 0x34d6348u
 #define EV_ANSWER_WAIT_MS 4000u
-/* The race's SetupScoreboardManager behavior (vtable game+0x2d248b8, slot 4 = FUN_1409307c0 ->
-   FUN_140a42d50) sets the scoreboard manager (*(game+0x34d6af0)) up for the race only when it
+/* The race's SetupScoreboardManager behavior (vtable game+0x2d248b8, slot 4 = 0x1409307c0 ->
+   0x140a42d50) sets the scoreboard manager (*(game+0x34d6af0)) up for the race only when it
    is enabled (+0x10). The online session's game setup turns it off (SetupFreeRoamGame and the
    network game options paths write 0), so an online race never asked GetBestScore nor sent
    SubmitScore / its ghost. In an online session it is turned on just before the race's setup:
@@ -58,7 +58,7 @@ static int ev_online(void) {
            memory_read(session + 0xa8, &flag, sizeof(flag)) && flag == 0;
 }
 
-/* The session's GameOptions object (FUN_140a2ae90 reads it the same way: session +0xb8). */
+/* The session's GameOptions object (0x140a2ae90 reads it the same way: session +0xb8). */
 static unsigned char *ev_game_options(void) {
     unsigned char *session = 0, *options = 0;
     return memory_read_pointer(ev_game + EV_SESSION_RVA, (void **)&session) && session &&

@@ -1,0 +1,14 @@
+{
+ "pi": {
+  "bands": [
+   {"classId": 0, "rawMax": 0.4345, "displayMax": 500, "reachable": true},
+   {"classId": 1, "rawMax": 0.525628, "displayMax": 600, "reachable": true},
+   {"classId": 2, "rawMax": 0.6179, "displayMax": 700, "reachable": true},
+   {"classId": 3, "rawMax": 0.748432, "displayMax": 800, "reachable": true},
+   {"classId": 4, "rawMax": 0.846368, "displayMax": 900, "reachable": true},
+   {"classId": 5, "rawMax": 0.997086, "displayMax": 998, "reachable": true},
+   {"classId": 6, "rawMax": 1.0, "displayMax": 999, "reachable": true},
+   {"classId": 7, "rawMax": 1.1, "displayMax": 999, "reachable": false}
+  ]
+ }
+}

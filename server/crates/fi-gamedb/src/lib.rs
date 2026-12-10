@@ -23,12 +23,9 @@
 //! [`topspeed`] is each car's upgraded top-speed bound (`fh2/topspeed.tsv`, numbers only;
 //! OD-163), the per-car speed limit of the anti-cheat's peer observations.
 //!
-//! [`stats`] is the in-game Statistics screen's layout over the stored online profile
-//! (`fh2/stats-layout.json`, T-PD-S2; `fh2/stats-extras.json`, T-PD-S4). [`stats_boards`] is the
-//! traced stats boards' mapping and ceilings (`fh2/stats-boards-v2.json`, T-PD-S5);
-//! [`card_ids`] the player card's badge and title ids (`fh2/card-ids.json`).
-//! [`pi`] is the game's raw performance index, its class bands and its shown PI (T-PD-S6,
-//! `fh2/gate-confirmations.json`).
+//! [`card_ids`] is the player card's badge and title ids (`fh2/card-ids.json`, ids only).
+//! [`pi`] is the game's raw performance index, its class bands and its shown PI
+//! (`fh2/pi-bands.json`).
 
 pub mod card_ids;
 pub mod gates;
@@ -36,8 +33,6 @@ pub mod names;
 pub mod parts;
 pub mod pi;
 pub mod rules;
-pub mod stats;
-pub mod stats_boards;
 pub mod topspeed;
 
 use fi_gamedata::Lazy;

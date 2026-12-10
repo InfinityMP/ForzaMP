@@ -121,7 +121,7 @@ static HRESULT STDMETHODCALLTYPE fr_party_remove_session_ready(FrWrap *self, uin
     return result;
 }
 
-/* The args object (GameSessionReadyEventArgs as FUN_14014cda0 reads it; T3 VERIFIED, fm5-11): IInspectable, then slot 6 get_GameSession. */
+/* The args object (GameSessionReadyEventArgs as 0x14014cda0 reads it; T3 VERIFIED, fm5-11): IInspectable, then slot 6 get_GameSession. */
 typedef struct {
     void *const *lpVtbl;
     volatile LONG references;

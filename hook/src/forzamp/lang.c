@@ -116,7 +116,7 @@ static const LangText8 lang_texts8[] = {
    game's, read from its string-table manager when a text is needed (OD-73: the hook no longer
    edits the Message Center table it used to tell the language from). the RE: game+0x36629a0
    holds the manager (0 until the game builds it); manager+0x28 is the active language index
-   (0..16, FUN_141245cf0 sets it from the Windows locale or azimuth.ini's language=, and it can
+   (0..16, 0x141245cf0 sets it from the Windows locale or azimuth.ini's language=, and it can
    change later), manager+0x38 + index*0xe0 its stringtables folder code ("BR" for index 11). */
 #define LANG_MANAGER_RVA 0x36629a0u
 #define LANG_INDEX_OFFSET 0x28u

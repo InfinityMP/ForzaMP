@@ -348,12 +348,12 @@ pub fn trap_speed(catalog: &Catalog, car: i64, mps: f64) -> Result<(), Refusal> 
 pub const STATS_CEILING_RULE: &str = "stats_ceiling";
 
 /// The enforced stats-board ceilings by score type (scoreboard type 4): 4/8 barn finds 10, 4/9
-/// bonus boards 150, 4/10 roads 315, 4/14 Storm Island roads 50 ([`crate::stats_boards`], T-PD-S5),
-/// and since T-PD-S6 (`fh2/gate-confirmations.json` "statsBoards") 4/7 Horizon Promo (the
+/// bonus boards 150, 4/10 roads 315, 4/14 Storm Island roads 50 (the game's own totals),
+/// 4/7 Horizon Promo (the
 /// confirmed 354 base car models plus the 303 known car packs' cars, 657: a photographed pack car
 /// counts as well; derived, not capture-confirmed) and 4/12 bucket list 63 (55 mainland + 8 Storm Island: safe whether the
 /// counter is per world or cumulative). 4/15 (Storm Island boards: no safe cap), 4/11 and 4/13
-/// have none. 4/9 stays 150 until T-PD-S6's likely 100 is confirmed. Derived from the game's
+/// have none. 4/9 stays 150 until the likely 100 is confirmed. Derived from the game's
 /// counts, so the game data's [`GATE_TABLES_FILE`].
 pub static ENFORCED_STATS_CEILINGS: fi_gamedata::Lazy<Vec<(i32, i64)>> =
     fi_gamedata::Lazy::new(|| {
@@ -567,7 +567,7 @@ pub const TRACK_DISTANCE_WITHOUT_TIME: i64 = 1_000;
 /// OD-178: keeps the plausible `trackStats` rows of an UpdateAllTables; returns how many it
 /// dropped. A row is dropped unless its `trackId` is a track of the catalog, its counters
 /// (`totalRaces`, `totalDistanceDriven` in metres, `totalTimeDriven` in seconds, the ProfileData
-/// counters' units, `fh2-stats-extras.json`) are whole and not negative, its `topSpeed` (m/s) is
+/// counters' units) are whole and not negative, its `topSpeed` (m/s) is
 /// finite, not negative and at most [`game_speed_ceiling`] (no car: the game-wide bound), and its
 /// average speed (distance / time) is at most that ceiling too (a row with no time keeps at most
 /// [`TRACK_DISTANCE_WITHOUT_TIME`]: a counter's rounding, OD-178 follow-up).
@@ -865,26 +865,9 @@ mod score_tests {
                 "4/{st}"
             );
         }
-        // The ceilings are the data's: v2's for 4/7..4/10 and 4/14, T-PD-S6's 63 for 4/12.
-        let v2 = crate::stats_boards::StatsBoards::fh2();
-        for &(st, max) in ENFORCED_STATS_CEILINGS
-            .iter()
-            .filter(|(t, _)| *t != 12 && *t != 7)
-        {
-            assert_eq!(v2.board(4, st).and_then(|b| b.max), Some(max), "4/{st}");
-        }
-        let confirmed: serde_json::Value =
-            fi_gamedata::parse(crate::pi::GATE_CONFIRMATIONS_FILE, |t| {
-                serde_json::from_str(t)
-            })
-            .unwrap();
-        assert_eq!(confirmed["statsBoards"]["4/12"]["max"], 63);
-        assert_eq!(confirmed["statsBoards"]["4/7"]["max"], 354);
-        // 4/7: the confirmed base models plus every known car pack's car.
-        assert_eq!(v2.board(4, 7).and_then(|b| b.max), Some(354));
+        // 4/7: the base game's car models plus every known car pack's car.
         assert_eq!(ENFORCED_STATS_CEILINGS[0], (7, c.all_cars().count() as i64));
         assert!(score(c, 4, 7, 9674, -1, 400.0).is_ok());
-        assert!(confirmed["statsBoards"]["4/15"]["max"].is_null());
         // Not enforced: 4/15 (no safe cap).
         assert!(score(c, 4, 15, 247, -1, 420.0).is_ok());
         // Head-to-head wins and skill chains: no maximum, whole numbers still.

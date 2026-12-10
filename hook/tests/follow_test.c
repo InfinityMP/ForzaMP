@@ -409,7 +409,7 @@ int main(void) {
         memset(test_log, 0, sizeof(test_log));
         frame(watched);
         check(strstr(test_log, "FOLLOW: the game's matchmaking") == 0, "diagnostics: no search, nothing logged");
-        /* the game joins the Party's game session by itself (FUN_1408183f0: +0xc0 from +0xe0, +0x120 = 7) */
+        /* the game joins the Party's game session by itself (0x1408183f0: +0xc0 from +0xe0, +0x120 = 7) */
         void *join = watched + 0x10;
         memcpy(watched + FH_JOIN_OFFSET, &join, sizeof(join));
         memcpy(watched + FH_ENTITY_OFFSET, &join, sizeof(join));

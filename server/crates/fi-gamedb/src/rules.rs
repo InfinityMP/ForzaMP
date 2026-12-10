@@ -3,7 +3,7 @@
 //! never ship), read by the RE machine from the game's files and code (register CR-S24):
 //!
 //! - the level curve, `PlayerXPLevels.xml` in `media/GameTunableSettings.zip`, as the game's parser
-//!   builds its table (`F_14032b900`): within a band, step `k` (from 0, restarting in each band)
+//!   builds its table (`0x14032b900`): within a band, step `k` (from 0, restarting in each band)
 //!   costs `XPPerLevel + (k + 1) x XPIncreasePerLevel`. Yellow, 14 levels of 15,000 XP; Green, Blue,
 //!   Pink, Orange, Purple, Red, Turquoise, Bronze and Silver, 15 levels of 20,000 XP each; Gold, 850
 //!   levels from 20,000 XP with an increase of 300 (its first step 20,300). The driver level, from

@@ -1,9 +1,7 @@
-//! The game's performance index (T-PD-S6, `fh2/gate-confirmations.json` "pi";
-//! docs/web/PLAY_GATE_CONFIRMATIONS_METHOD.md; the reference `fh2_pi.py`, sha256
-//! `ab1c8ec7…b1e0`). `carPerformanceIndex` and `Data_Car.PerformanceIndex` are a **raw** index,
+//! The game's performance index (`fh2/pi-bands.json`). `carPerformanceIndex` and `Data_Car.PerformanceIndex` are a **raw** index,
 //! 0 to 1 (the game clamps it there). The class is the first band whose raw maximum is not below it
-//! ([`class_of`], `FUN_1410499b0`); the PI the game shows is linear inside the band between the
-//! previous band's display maximum + 1 and the band's own ([`display_of`], `FUN_14104c8d0`): the
+//! ([`class_of`], `0x1410499b0`); the PI the game shows is linear inside the band between the
+//! previous band's display maximum + 1 and the band's own ([`display_of`], `0x14104c8d0`): the
 //! Toyota 2000GT's raw 0.329861 is D 404, the Ferrari 250 GTO's 0.578917 is B 658.
 //!
 //! The catalog's `Car::pi` is `round(raw × 1000)` (`tools/gamedata/extract_fh2.py`): three decimals.
@@ -14,11 +12,11 @@
 
 use serde::Deserialize;
 
-/// The game data file of the confirmations (`FI_GAME_DATA_DIR`; never in the crate).
-pub const GATE_CONFIRMATIONS_FILE: &str = "fh2/gate-confirmations.json";
+/// The game data file of the class bands (`FI_GAME_DATA_DIR`; never in the crate).
+pub const PI_BANDS_FILE: &str = "fh2/pi-bands.json";
 
 static BANDS: fi_gamedata::Lazy<Vec<Band>> =
-    fi_gamedata::Lazy::new(|| fi_gamedata::parse(GATE_CONFIRMATIONS_FILE, bands_from_json));
+    fi_gamedata::Lazy::new(|| fi_gamedata::parse(PI_BANDS_FILE, bands_from_json));
 
 /// How far a submitted raw PI may sit across a band edge and still count for either class: a float
 /// submission's noise. The game computes and sends the index as an f32, whose spacing near 1.0 is
@@ -61,7 +59,7 @@ struct Raw {
     pi: RawPi,
 }
 
-/// The bands, D to R in order: the game data's [`GATE_CONFIRMATIONS_FILE`] "pi", parsed once;
+/// The bands, D to R in order: the game data's [`PI_BANDS_FILE`] "pi", parsed once;
 /// panics with the game data's error ([`try_bands`]).
 pub fn bands() -> &'static [Band] {
     &BANDS
@@ -72,7 +70,7 @@ pub fn try_bands() -> Result<&'static [Band], &'static fi_gamedata::Error> {
     BANDS.load().map(Vec::as_slice)
 }
 
-/// The bands of a confirmations JSON ("pi"); bands out of order are an error.
+/// The bands of a bands JSON ("pi"); bands out of order are an error.
 pub fn bands_from_json(text: &str) -> Result<Vec<Band>, String> {
     let raw: Raw = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let bands: Vec<Band> = raw
@@ -142,7 +140,7 @@ pub fn display_in(class: i64, raw: f64) -> Option<i64> {
     Some(v.clamp(disp_lo, hi - 1))
 }
 
-/// The PI the game shows for a raw index (`FUN_14104c8d0`): [`display_in`] its own
+/// The PI the game shows for a raw index (`0x14104c8d0`): [`display_in`] its own
 /// [`class_of`].
 pub fn display_of(raw: f64) -> i64 {
     display_in(class_of(raw), raw).unwrap_or(999)
@@ -237,7 +235,7 @@ mod tests {
                 Some(shown)
             );
         }
-        // Only the three cars T-PD-S6 names flip on the three-decimal rounding, and none is
+        // Only these three cars flip on the three-decimal rounding, and none is
         // re-classed by catalog_display.
         assert_eq!(rounded, [1325, 1658, 2254]);
         // The 2000GT's catalog raw (0.330) shows D 404; the 250 GTO's (0.579) B 658.

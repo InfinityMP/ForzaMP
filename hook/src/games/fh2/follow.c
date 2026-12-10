@@ -16,7 +16,7 @@
    Slot 4 points to a detour (only when Update's and the handler's first bytes and the slot are as
    expected). The pipe reader stores the asked lobby type; the detour, on the game thread, starts
    the matchmaking once, unless the game is already in that lobby type (a matchmaking entity at
-   module+0xc0 and the last started lobby type at module+0x120, which FUN_140816640 writes) or has
+   module+0xc0 and the last started lobby type at module+0x120, which 0x140816640 writes) or has
    already queued it (the queued argument's first byte), then runs the game's own Update. A request
    older than FH_PENDING_MS, or one that arrives when the launcher session is no longer live, is
    dropped.
@@ -32,7 +32,7 @@
 
    Giving up (CancelMatchmaking, 0x24). When the launcher gave up on a lobby ask's seat (it did not
    start playing within 15 s), the same detour, on the module's next Update, sends the game's own
-   cancel the way Update itself does (game+0x80905e): the no-data queued send FUN_141903d50 (game+
+   cancel the way Update itself does (game+0x80905e): the no-data queued send 0x141903d50 (game+
    0x1903d50, void (module *, const event descriptor *)) with NetworkMatchmakingRequestDisconnect's
    descriptor (game+0x34bdc28, a static in .data's uninitialized part). A start queued meanwhile
    (module+0x150, a heap StartMatchmakingEventArgument) is freed first with the game's operator
@@ -46,12 +46,12 @@
    +0x130, +0x124). Read only.
 
    T-1108-J diagnostics (static RE of the FH2 Durango project, read only). Exactly three writers set the entity at +0xc0:
-   FUN_140816640 (a start: from the lobby map at +0xf0, +0x120 = its lobby type; called by OnStartMatchmaking and the network
-   update FUN_1407d4790), FUN_1408183f0 (a session join: from +0xe0, +0x120 = 7; called by Update's +0x134/+0x130 branches and
-   FUN_140818340, which joins the Party's game session) and Update's +0x170 branch (a restart: from +0xd0). The senders of
-   NetworkStartMatchmaking (descriptor game+0x34bdaf8) are menus (PauseMenuTiled's callback FUN_140dcaf80, FUN_1408bc120,
-   FUN_140d883b0, FUN_140715eb0) and FUN_1407d4790; the Party statics slot 6 caller (FUN_141791000) only sets the Party's own
-   state. So a search that starts outside the menus is a session join that follows the Party manager (DAT_1436e2958: +0x2e8 in a
+   0x140816640 (a start: from the lobby map at +0xf0, +0x120 = its lobby type; called by OnStartMatchmaking and the network
+   update 0x1407d4790), 0x1408183f0 (a session join: from +0xe0, +0x120 = 7; called by Update's +0x134/+0x130 branches and
+   0x140818340, which joins the Party's game session) and Update's +0x170 branch (a restart: from +0xd0). The senders of
+   NetworkStartMatchmaking (descriptor game+0x34bdaf8) are menus (PauseMenuTiled's callback 0x140dcaf80, 0x1408bc120,
+   0x140d883b0, 0x140715eb0) and 0x1407d4790; the Party statics slot 6 caller (0x141791000) only sets the Party's own
+   state. So a search that starts outside the menus is a session join that follows the Party manager (0x1436e2958: +0x2e8 in a
    party, +0x30 its game session, +0x48 and +0x50 the gates Update reads). The detour logs, read only and at most once a second,
    each change of the entity (started, with its source told by which field it was copied from, or ended) or of the queued start,
    the whole state at FollowHost, at the move's unpark disconnect and 1 s after it. */
@@ -75,8 +75,8 @@
 #define FH_DELETE_RVA 0x31c7b0u      /* the game's operator delete */
 #define FH_QUEUED_LOG_MS 5000u
 #define FH_RESTART_OFFSET 0xd0u /* the entity Update's +0x170 branch restarts (shared_ptr) */
-#define FH_JOIN_OFFSET 0xe0u    /* the entity FUN_1408183f0 joins a session with (shared_ptr) */
-#define FH_TARGET_OFFSET 0x140u /* the session FUN_140817030 stores to join, null when none */
+#define FH_JOIN_OFFSET 0xe0u    /* the entity 0x1408183f0 joins a session with (shared_ptr) */
+#define FH_TARGET_OFFSET 0x140u /* the session 0x140817030 stores to join, null when none */
 #define FH_PARTY_RVA 0x36e2958u /* the Party manager pointer Update's gates read */
 #define FH_WATCH_MS 1000u       /* at most one state-change line a second */
 #define FH_UNPARK_CHECK_MS 1000u
@@ -509,24 +509,24 @@ static void fh_move_unpark(unsigned char *module, unsigned lobby) {
 /* ------------------------------------------------------------ 4.0 (H8): the launcher's lobby intents
    Static RE of the FH2 Durango build this file patches (Ghidra, read only; no game run):
    - The (X) of FINDING ... SESSION. When the search finds a session, the module's NetworkMatchmakingSessionFound handler
-     (game+0x814280) remakes its HUD status object (module+0x1d0, FUN_140818160) as the "session found" prompt and binds its join
-     action (a std::function at hud+0x90; its impl pointer at hud+0xa8) to FUN_1408103f0 (module, hud), the join. The player's
+     (game+0x814280) remakes its HUD status object (module+0x1d0, 0x140818160) as the "session found" prompt and binds its join
+     action (a std::function at hud+0x90; its impl pointer at hud+0xa8) to 0x1408103f0 (module, hud), the join. The player's
      (X) runs that action. The module's NetworkMatchmakingJoinSession handler (game+0x813e60: hud non-null and hud+0x150 zero,
-     then FUN_1408103f0) is the same join by event; the car meet's own automatic move fires that event by code
-     (FUN_1407d4790 at game+0x7d4ebd), so it is the game's sanctioned way to join without a press. A 4.0 move arms an automatic
+     then 0x1408103f0) is the same join by event; the car meet's own automatic move fires that event by code
+     (0x1407d4790 at game+0x7d4ebd), so it is the game's sanctioned way to join without a press. A 4.0 move arms an automatic
      join for FH_AUTO_MS: once a new HUD (not the one at the start) has its join action and hud+0x150 is 0, while the search runs
-     (module+0xc0), the hook calls that handler on the game thread, once. FUN_1408103f0 itself does nothing when the search's
+     (module+0xc0), the hook calls that handler on the game thread, once. 0x1408103f0 itself does nothing when the search's
      state (+0x124) is already past 0.
-   - Horizon Solo. The pause menu's HORIZON SOLO (PauseMenuTiled, PART_Button_HorizonSolo, FUN_140dd7290) asks to confirm and
-     then takes the page's exit "return_to_single_player" (game+0x352e378, FUN_140db1050); pause.xml's state flow then leaves the
+   - Horizon Solo. The pause menu's HORIZON SOLO (PauseMenuTiled, PART_Button_HorizonSolo, 0x140dd7290) asks to confirm and
+     then takes the page's exit "return_to_single_player" (game+0x352e378, 0x140db1050); pause.xml's state flow then leaves the
      online session. A page exit needs the open pause menu, so the hook does not take it: it calls the script method the flows
      use to leave the session, NetworkSessionRequestDisconnect (game+0x815340: mov dl,1; jmp game+0x8163e0): by the session
-     manager's state (DAT_1436e2960+0xb4) the lobby's disconnect with reason 5 (FUN_140a252d0) or the party's leave. The game's
+     manager's state (0x1436e2960+0xb4) the lobby's disconnect with reason 5 (0x140a252d0) or the party's leave. The game's
      network free roam flow then handles the disconnect the way it handles any end of the online session (to the offline world).
      Unverified live: whether that ends in Horizon Solo quietly or with the game's "disconnected" message.
    Each only on the verified first bytes, only on the game thread (this Update), never while the game is connected with any lobby
    type but online free roam (a Road Trip, a car meet: an event) and never on a race screen (fi_activity_racing). */
-#define FH_HUD_OFFSET 0x1d0u    /* the module's matchmaking HUD status (FUN_140818160) */
+#define FH_HUD_OFFSET 0x1d0u    /* the module's matchmaking HUD status (0x140818160) */
 #define FH_HUD_ACTION 0xa8u     /* the impl pointer of its join action (std::function at +0x90), set by SessionFound */
 #define FH_HUD_BUSY 0x150u      /* the byte JoinSession's handler needs zero */
 #define FH_JOIN_RVA 0x813e60u   /* NetworkMatchmakingJoinSession's handler: void (module *) */

@@ -119,7 +119,7 @@ impl<'a> BitReader<'a> {
         self.len - self.pos
     }
 
-    /// Moves back (or forward) to a saved position (`FUN_141769290`, §1.1). `Err` past the end.
+    /// Moves back (or forward) to a saved position (`0x141769290`, §1.1). `Err` past the end.
     pub fn seek(&mut self, pos: usize) -> Result<(), CodecError> {
         if pos > self.len {
             return Err(CodecError::Truncated);
@@ -137,7 +137,7 @@ impl<'a> BitReader<'a> {
         Ok(())
     }
 
-    /// An unsigned field of `n` bits, `1 <= n <= 32` (`FUN_141767940`).
+    /// An unsigned field of `n` bits, `1 <= n <= 32` (`0x141767940`).
     pub fn read(&mut self, n: u8) -> Result<u32, CodecError> {
         if n == 0 || n > 32 {
             return Err(CodecError::Width(n));
@@ -161,7 +161,7 @@ impl<'a> BitReader<'a> {
         Ok(value as u32)
     }
 
-    /// One bit (`FUN_141767100`).
+    /// One bit (`0x141767100`).
     pub fn read_bool(&mut self) -> Result<bool, CodecError> {
         Ok(self.read(1)? == 1)
     }

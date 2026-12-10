@@ -33,12 +33,12 @@ fn a_synthetic_install_builds_a_directory_the_server_accepts() {
     fx::install(&tmp.path().join("game"), 600, true);
     let out = tmp.path().join("out");
     let built = build(&with_pt_br(&tmp.path().join("game"), &out)).unwrap();
-    // 4 built, 13 published tables (fh3/game-settings.json since S-FH3-3,
+    // 5 built, 10 published tables (fh3/game-settings.json since S-FH3-3,
     // fh3/storefront-keywords.json since S-FH3-8).
-    assert_eq!(built.files.len(), 18);
+    assert_eq!(built.files.len(), 15);
     assert_eq!(built.inputs.len(), 4);
     let dir = fi_gamedata::Dir::open(&out).unwrap();
-    assert_eq!(dir.verify().unwrap(), 18);
+    assert_eq!(dir.verify().unwrap(), 15);
     for (name, bytes) in fi_gamedata_build::TABLES {
         assert!(std::fs::read(out.join(name)).unwrap() == bytes, "{name}");
     }
@@ -239,7 +239,7 @@ fn a_foreign_title_or_a_bad_out_is_refused() {
     assert!(e.problem.contains("7B35D917"), "{e}");
     let mut fm5 = opts(&tmp.path().join("game"), &tmp.path().join("o2"));
     fm5.game = Game::Fm5;
-    assert_eq!(build(&fm5).unwrap().files.len(), 14);
+    assert_eq!(build(&fm5).unwrap().files.len(), 11);
     std::fs::remove_file(mount.join("AppxManifest.xml")).unwrap();
     let busy = tmp.path().join("busy");
     std::fs::create_dir(&busy).unwrap();

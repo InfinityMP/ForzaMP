@@ -15,11 +15,11 @@ License requires you to offer them its complete corresponding source code.
 
 GAME DATA
 
-Forza Horizon 2 and Forza Motorsport 5 are not part of this program. No file of either game, or
-part of one, is distributed here. The server reads the files extracted from the operator's own
-game install (tools/gamedata/build.py) at run time. The tables in gamedata/ are our own facts,
-numbers and names (identifiers, limits, layouts and corrections we wrote or measured), not game
-files.
+Forza Horizon 2, Forza Horizon 3 and Forza Motorsport 5 are not part of this program. No file of
+these games, or part of one, is distributed here. The server builds what it needs from the
+operator's own game install (gamedata/tools/README.md). The tables in gamedata/ hold facts and
+our own choices (identifiers, limits, numbers, corrections of car names and the share screen's
+short keywords), not the games' files, tables or pictures.
 
 
 THIRD-PARTY COMPONENTS

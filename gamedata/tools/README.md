@@ -18,14 +18,11 @@ distributed with the server.
   fh2/packs.json                cars of installed car packs ({"cars": []} without packs)
   fh2/drivatars-builtin.json    the game's built-in drivatars' models (optional)
   fh2/car-names.json            car make and model display corrections, by car id
-  fh2/card-ids.json             player card badge and title ids
+  fh2/card-ids.json             player card badge and title ids (ids only)
   fh2/economy.json              level curve, skill tokens, tombola and per-race payout limits
   fh2/economy-settings.json     User.GetEconomySettings' values
-  fh2/gate-confirmations.json   PI class bands
   fh2/gate-tables.json          traffic cars no player may drive; enforced stats-board maxima
-  fh2/stats-boards-v2.json      stats boards' score types and maxima
-  fh2/stats-extras.json         Statistics screen units and extras
-  fh2/stats-layout.json         Statistics screen layout
+  fh2/pi-bands.json             PI class bands (numbers)
   fh2/storefront-keywords.json  Storefront share keywords, in id order (never reorder)
   fh2/topspeed.tsv              per-car upgraded top-speed bounds
   fh3/game-settings.json        GameSettings.GetGameSettings' values (Forza Horizon 3)
@@ -92,10 +89,11 @@ The FH2 catalog matches the official one byte for byte only with the install's p
 (`--pt-br "<FH2>/media/stripped/stringtables/br.zip"`). Without `--packs`, `fh2/packs.json` is
 `{"cars": []}`: a valid result for a server without car packs.
 
-The other files are not files of an install: they are our own tables, read from the game's code
-or traced while it ran (economy numbers of the game's code and tunables, PI bands, stats boards,
-card ids, top speeds, the Statistics screen, the Storefront keywords, the economy settings, car
-display names and the gate tables). The Storefront keywords are hand-picked, not extracted: no install holds the keyword
+The other files are not files of an install: they are our own tables of facts (ids, limits and
+numbers) and our own choices: economy numbers, PI bands, card ids, top speeds, the Storefront
+keywords, the economy settings, car display-name corrections and the gate tables. They hold no
+file, picture or table of the game; the only words from it are car names and the share screen's
+keywords (such as "Racing"). Everything else is built from your install. The Storefront keywords are hand-picked, not extracted: no install holds the keyword
 list, its ids or its buckets (the online service sent them), so `fh2/storefront-keywords.json` is
 a chosen set of the share screen's texts (`Storefront.str`) with our own ids (position + 1, never
 reordered) and buckets, and `fh3/storefront-keywords.json` is a byte copy of it (every text is in

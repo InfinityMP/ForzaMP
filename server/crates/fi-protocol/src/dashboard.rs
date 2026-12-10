@@ -153,7 +153,7 @@ pub enum StatFormat {
 }
 
 impl StatFormat {
-    /// The format of a layout row's name (`fi_gamedb::stats`).
+    /// The format of a layout row's name.
     pub fn parse(text: &str) -> Option<StatFormat> {
         serde_json::from_value(serde_json::Value::String(text.to_owned())).ok()
     }

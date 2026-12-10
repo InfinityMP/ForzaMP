@@ -330,28 +330,6 @@ pub struct StrikeList {
     pub items: Vec<Strike>,
 }
 
-/// `GET /core/v1/me/support` → 200.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SupportInfo {
-    /// Where to get help.
-    pub links: SupportLinks,
-    /// The report bundle upload token; `null` until that upload exists (CORE_API.md §3).
-    pub report_token: Option<String>,
-}
-
-/// Support links.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SupportLinks {
-    /// Ko-fi page.
-    pub kofi: String,
-    /// Help centre.
-    pub help: String,
-    /// Where to report a problem.
-    pub report: String,
-}
-
 // Web session (PORTAL_API.md §1 as amended, ADR 0207 §3) --------------------------------------
 
 /// `POST /portal/v1/sessions` on core → 201: the session travels in the `__Host-fi_session`

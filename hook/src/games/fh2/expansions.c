@@ -4,7 +4,7 @@
    the game lacks is a licence, so its rival events and the island asked the marketplace for the
    offer and stopped at MARKETPLACE ERROR.
 
-   Each licence pass (FUN_14028b8e0) first runs "UPDATE ContentOffers SET IsPurchased=0", then
+   Each licence pass (0x14028b8e0) first runs "UPDATE ContentOffers SET IsPurchased=0", then
    marks the licensed offers and reads them into its caches. Its lea r8 at game+0x28b998 is
    pointed at our statement instead, which also marks offer 31 purchased and installed, written
    in the zero padding at the end of .rdata's last page (within the lea's reach). The game's own

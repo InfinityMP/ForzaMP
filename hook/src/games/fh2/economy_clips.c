@@ -213,7 +213,7 @@ static int net_economy_getter(void *descriptor, unsigned char *object) {
 }
 
 /* Plan B: the getter above is never called (the game reads the fields directly).
-   FUN_140561000 sends User.GetEconomySettings on every retry and gets the module in
+   0x140561000 sends User.GetEconomySettings on every retry and gets the module in
    rcx, so its entry jumps to a trampoline that logs the object once, runs the 16
    original bytes (push rbx; sub rsp,20h; mov rbx,rcx; add rcx,168h - nothing
    RIP-relative) and jumps back to game+0x561010. */
@@ -325,8 +325,8 @@ void azimuth_apply_economy_probe(unsigned char *game_image) {
     log_append("ECONOMY: probe installed on the CreditsPerKm getter; values are logged on first use.\r\n");
 }
 
-/* Game DVR clips: at a notable race moment (FUN_140562160, from nine places) the game records
-   a clip in a PPL task (FUN_14054e560 -> lambda FUN_140542b70) that activates
+/* Game DVR clips: at a notable race moment (0x140562160, from nine places) the game records
+   a clip in a PPL task (0x14054e560 -> lambda 0x140542b70) that activates
    Windows.Xbox.Media.Capture.ApplicationClipCapture. Azimuth has no such class (0x80040154),
    the task throws, nothing observes it and the runtime ends the game (0xc0000409 "an exception
    a PPL task held that nothing observed"). The recorder returns at once instead. */

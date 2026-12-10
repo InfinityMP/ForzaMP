@@ -8,7 +8,7 @@
 #include "../../core/support.h"
 #include "../net/net_buffer.h"
 
-/* Windows.Networking.Connectivity. The game's CLobby (FUN_140a2b900) sets its "connected to
+/* Windows.Networking.Connectivity. The game's CLobby (0x140a2b900) sets its "connected to
    Xbox Live" flag only when GetInternetConnectionProfile()->GetNetworkConnectivityLevel() is
    4 (XboxLiveAccess, console-only). The profile Azimuth hands out never says 4, so the main
    menu locks every online feature behind IDS_Popup_FeatureLocked_LSPDown_Message. These shims
