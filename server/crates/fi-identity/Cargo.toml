@@ -1,0 +1,20 @@
+# What a server asks the Identity Provider it trusts: the keys its tokens are signed with, a
+# player's friends, and which seated players may no longer play. Blocking calls, no state, no clock.
+[package]
+name = "fi-identity"
+version = "0.1.0"
+description = "ForzaMP client of an Identity Provider: token keys, friends and the seat check."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+# The HTTP client the directory announce uses (the same pin).
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

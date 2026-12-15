@@ -1,0 +1,16 @@
+# Tests of fi-identity against a small HTTP server on 127.0.0.1: no Identity Provider is reached.
+[package]
+name = "fi-identity-tests"
+version = "0.0.0"
+description = "Tests of fi-identity."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-identity = { path = "../../server/crates/fi-identity" }
+serde_json = { version = "=1.0.154" }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -635,6 +635,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fi-identity"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "fi-identity-tests"
+version = "0.0.0"
+dependencies = [
+ "fi-identity",
+ "serde_json",
+]
+
+[[package]]
 name = "fi-lobby"
 version = "0.1.0"
 dependencies = [
