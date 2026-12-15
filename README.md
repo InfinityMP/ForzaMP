@@ -1,6 +1,6 @@
 <p align="center"><img src=".github/logo.png" alt="ForzaMP" width="200"></p>
 
-# ForzaMP
+<h1 align="center"><img src=".github/wordmark.png" alt="ForzaMP" width="520"></h1>
 
 ForzaMP brings back online play for Forza Horizon 2, Forza Motorsport 5 and Forza Horizon 3 on PC, running in Azimuth
 on Windows and on Linux/Steam Deck (Proton).
