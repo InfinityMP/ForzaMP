@@ -568,6 +568,22 @@ async fn reset_pin_answers_the_new_pin_once_and_ends_the_session() {
 }
 
 #[tokio::test]
+async fn a_player_of_an_identity_provider_has_no_pin_to_reset() {
+    let s = srv().await;
+    s.node
+        .lobby
+        .registry()
+        .account_sign_in("https://id.example.net", "u1", ME_TAG, "ip-a", now_ms())
+        .unwrap();
+    let path = format!("/admin/v1/players/{ME_TAG}/reset-pin");
+    let r = s.call(Method::POST, &path, None).await;
+    assert_eq!(
+        (r.status, code(&r).as_str()),
+        (StatusCode::BAD_REQUEST, "REQUEST_INVALID")
+    );
+}
+
+#[tokio::test]
 async fn bans_list_put_and_delete() {
     let s = srv().await;
     let a = player_on(&s.router, ME_TAG).await;

@@ -9,6 +9,7 @@
 
 pub mod agent;
 mod freeroam;
+pub mod identity;
 mod lobbies;
 pub mod manage;
 pub(crate) use freeroam::respond as freeroam_respond;
@@ -60,6 +61,7 @@ struct Inner {
     name: RwLock<String>,
     /// The live privacy policy (ADMIN_API.md §4.6: `PUT`/`DELETE privacy` change it in place).
     privacy: RwLock<Arc<crate::seat::privacy::Policy>>,
+    identity: Option<identity::Identity>,
 }
 
 /// What runs after a self delete erased a profile, with the profile's XUIDs: the game plane's
@@ -139,6 +141,7 @@ impl App {
         let epoch = uuid::Uuid::new_v4().to_string();
         let name = RwLock::new(settings.name.clone());
         let privacy = RwLock::new(Arc::new(settings.privacy.clone()));
+        let identity = settings.identity.as_ref().map(identity::Identity::new);
         let app = Self(Arc::new(Inner {
             registry: Mutex::new(registry),
             hub: Mutex::new({
@@ -154,6 +157,7 @@ impl App {
             on_erase: OnceLock::new(),
             name,
             privacy,
+            identity,
         }));
         app.tick();
         app
@@ -397,9 +401,11 @@ impl App {
         }
     }
 
-    /// Whether `profile` accepted the current policy (SEAT_API.md §6.2).
+    /// Whether `profile` accepted the current policy (SEAT_API.md §6.2). An Identity Provider gives
+    /// no token without consent, so its players did.
     pub(crate) fn accepted(&self, profile: &Profile) -> bool {
-        profile.privacy_version.as_deref() == Some(self.privacy().version.as_str())
+        self.identity().is_some()
+            || profile.privacy_version.as_deref() == Some(self.privacy().version.as_str())
     }
 
     /// 403 `PRIVACY_REQUIRED` until `profile` accepted the current policy (§6.3, always on).
@@ -642,6 +648,7 @@ pub fn router(app: App) -> Router {
             get(seat::session_poll).delete(seat::session_end),
         )
         .route(seat_routes::SESSION_ACTIVITY, put(seat::session_activity))
+        .route(seat_routes::SESSION_IDENTITY, put(seat::session_identity))
         .route(vm::EVENTS, get(events))
         .route(vm::LOBBIES, post(lobby_create))
         .route(vm::LOBBY_REQUESTS_BY_CODE, post(request_by_code))

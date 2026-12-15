@@ -28,6 +28,7 @@ fi-auth = { path = "../../crates/fi-auth" }
 fi-domain = { path = "../../crates/fi-domain" }
 fi-gamedata = { path = "../../crates/fi-gamedata" }
 fi-gamedb = { path = "../../crates/fi-gamedb" }
+fi-identity = { path = "../../crates/fi-identity" }
 fi-lobby = { path = "../lobby" }
 # `gamedata build` and the build at start from `--game-dir` (SERVER.md §4.3).
 fi-gamedata-build = { path = "../../crates/fi-gamedata-build" }

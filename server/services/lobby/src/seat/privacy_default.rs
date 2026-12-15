@@ -23,6 +23,10 @@ requests**, and any **report** you file about another player (who, why, what you
 the host's note once it is reviewed). It doesn't ask for your email, real name, age or payment
 details.
 
+Some servers let you sign in with an account kept elsewhere, at an Identity Provider. Such a server
+keeps your **account id** there instead of a PIN hash, and which of your friends there also played
+here. The provider's own policy covers the account itself.
+
 ## What it only holds while it runs
 
 Who is online and playing, the game lobbies and their seats, and rate-limit counters keyed by the
@@ -75,6 +79,10 @@ banimentos e proteção do login** (os endereços em si nunca são guardados), q
 política, seus **amigos e pedidos de amizade**, e qualquer **denúncia** que você fizer sobre outro
 jogador (quem, por quê, o que você escreveu, quando, e a nota do responsável depois da análise).
 Ele não pede seu e-mail, nome real, idade ou dados de pagamento.
+
+Alguns servidores deixam você entrar com uma conta guardada em outro lugar, em um Provedor de
+Identidade. Um servidor assim guarda o **id da sua conta** lá em vez do hash do PIN, e quais dos seus
+amigos de lá também jogaram aqui. A política do próprio provedor cobre a conta em si.
 
 ## O que ele só mantém enquanto roda
 

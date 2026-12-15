@@ -30,7 +30,7 @@ pub struct ServerToml {
 }
 
 /// The top-level keys this build knows, with their default as the commented line shows it.
-pub const KEYS: [(&str, &str); 16] = [
+pub const KEYS: [(&str, &str); 18] = [
     ("name", "\"ForzaMP\""),
     ("port", "8140"),
     ("bind", "\"0.0.0.0\""),
@@ -47,6 +47,8 @@ pub const KEYS: [(&str, &str); 16] = [
     ("beholder_url", "\"\""),
     ("public_endpoint", "\"\""),
     ("region", "\"\""),
+    ("identity_url", "\"\""),
+    ("identity_internal_url", "\"\""),
 ];
 
 /// Keys removed in M1b (SERVER.md §5: no directory): a file that still has one starts, the key is
@@ -112,6 +114,34 @@ pub fn game_list(text: &str) -> Option<Vec<String>> {
         out.push(g.to_owned());
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// `identity_url`, `identity_internal_url` and the `public_endpoint` its tokens name. `Ok(None)`:
+/// the server keeps its own accounts.
+pub fn identity(
+    toml: &ServerToml,
+) -> Result<Option<fi_lobby::routes::identity::IdentitySettings>, String> {
+    let origin = |key: &str| match toml.text(key) {
+        Some(v) if !fi_identity::origin_ok(v) => Err(format!(
+            "server.toml {key}: http(s)://host[:port], no path and no trailing /"
+        )),
+        v => Ok(v.map(str::to_owned)),
+    };
+    let internal = origin("identity_internal_url")?;
+    let Some(issuer) = origin("identity_url")? else {
+        return match internal {
+            Some(_) => Err("server.toml identity_internal_url: needs identity_url".into()),
+            None => Ok(None),
+        };
+    };
+    let audience = origin("public_endpoint")?.ok_or(
+        "server.toml public_endpoint: needed with identity_url (where players reach this server)",
+    )?;
+    Ok(Some(fi_lobby::routes::identity::IdentitySettings {
+        issuer,
+        internal,
+        audience,
+    }))
 }
 
 fn parse_value(text: &str) -> Option<Value> {
@@ -286,6 +316,27 @@ mod tests {
         assert!(ServerToml::parse(&again).unwrap().retired.is_empty());
         // Any other unknown key is still refused.
         assert!(ServerToml::parse("announce = true\n").is_err());
+    }
+
+    #[test]
+    fn an_identity_provider_needs_this_servers_own_address() {
+        let of = |t: &str| identity(&ServerToml::parse(t).unwrap());
+        let url = "identity_url = \"https://id.example.net\"\n";
+        let here = "public_endpoint = \"http://192.0.2.10:8140\"\n";
+        assert_eq!(of(here), Ok(None));
+        assert!(of(url).is_err());
+        let s = of(&format!("{url}{here}")).unwrap().unwrap();
+        assert_eq!(
+            (s.issuer.as_str(), s.internal, s.audience.as_str()),
+            ("https://id.example.net", None, "http://192.0.2.10:8140")
+        );
+        assert!(
+            of(&format!(
+                "identity_url = \"https://id.example.net/\"\n{here}"
+            ))
+            .is_err()
+        );
+        assert!(of("identity_internal_url = \"http://127.0.0.1:7999\"\n").is_err());
     }
 
     #[test]

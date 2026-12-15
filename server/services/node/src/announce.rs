@@ -35,6 +35,8 @@ pub struct Listing {
     pub endpoint: String,
     /// Up to 16 of `A-Z a-z 0-9 -`; may be empty.
     pub region: String,
+    /// The Identity Provider whose accounts play here (`identity_url`).
+    pub identity: Option<String>,
 }
 
 impl Listing {
@@ -63,10 +65,18 @@ impl Listing {
         if !region_ok(&region) {
             return Err("server.toml region: up to 16 letters, digits or -".into());
         }
+        let identity = toml.text("identity_url").map(str::to_owned);
+        if identity.as_deref().is_some_and(|i| !endpoint_ok(i)) {
+            return Err(
+                "server.toml identity_url: a listed server names a public address, http(s)://host[:port]"
+                    .into(),
+            );
+        }
         Ok(Some(Listing {
             beholder,
             endpoint,
             region,
+            identity,
         }))
     }
 }
@@ -222,7 +232,7 @@ impl Announcer {
     /// The announce's body: Beholder refuses unknown fields and a count over the capacity.
     pub fn announce_body(&self, facts: &Facts, issued_at: u64) -> Vec<u8> {
         let capacity = facts.capacity.min(CAPACITY_MAX);
-        serde_json::json!({
+        let mut body = serde_json::json!({
             "publicKey": self.public_key(),
             "issuedAt": issued_at,
             "name": facts.name,
@@ -232,9 +242,11 @@ impl Announcer {
             "capacity": capacity,
             "meta": {"games": facts.games.join(","), "queued": facts.queued},
             "endpoint": self.listing.endpoint,
-        })
-        .to_string()
-        .into_bytes()
+        });
+        if let Some(identity) = &self.listing.identity {
+            body["identity"] = identity.as_str().into();
+        }
+        body.to_string().into_bytes()
     }
 
     /// `Beholder-Signature` of `body` for `action`.
@@ -345,10 +357,22 @@ mod tests {
                 beholder: "https://b.example".into(),
                 endpoint: "https://a.example".into(),
                 region: String::new(),
+                identity: None,
             }))
         );
         assert!(of(&format!("{both}region = \"sa-east\"\n")).is_ok());
         assert!(of(&format!("{both}region = \"South America\"\n")).is_err());
+        let named = of(&format!("{both}identity_url = \"https://id.example\"\n"));
+        assert_eq!(
+            named.unwrap().unwrap().identity.as_deref(),
+            Some("https://id.example")
+        );
+        assert!(
+            of(&format!(
+                "{both}identity_url = \"http://192.168.1.5:7999\"\n"
+            ))
+            .is_err()
+        );
         assert!(
             of("beholder_url = \"b.example\"\npublic_endpoint = \"https://a.example\"\n").is_err()
         );

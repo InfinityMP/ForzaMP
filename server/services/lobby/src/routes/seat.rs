@@ -40,6 +40,38 @@ pub(super) async fn body<T: DeserializeOwned>(body: Body) -> Result<T, SeatError
     serde_json::from_slice(&bytes).map_err(|e| SeatError::invalid(&super::field_of(&e), false))
 }
 
+/// How a player says who they are.
+enum Credential<T> {
+    /// This server's own account: its name and PIN, or a PIN.
+    Own(T),
+    /// An identity token.
+    Token(String),
+}
+
+/// The body as the credential this server takes; the other kind is refused by name.
+async fn credential<T: DeserializeOwned>(app: &App, raw: Body) -> Result<Credential<T>, SeatError> {
+    let bytes = super::collect(raw, st::BODY_MAX_BYTES).await?;
+    if let Ok(t) = serde_json::from_slice::<st::IdentitySignIn>(&bytes) {
+        return Ok(Credential::Token(t.identity_token));
+    }
+    let own = serde_json::from_slice(&bytes)
+        .map_err(|e| SeatError::invalid(&super::field_of(&e), false))?;
+    app.own_accounts()?;
+    Ok(Credential::Own(own))
+}
+
+/// The signed-in profile, and what its presences and sessions are bound to.
+async fn authenticate(
+    app: &App,
+    who: Credential<st::PresenceSignIn>,
+    ip: &str,
+) -> Result<(fi_registry::Profile, pin::StoredPin), SeatError> {
+    match who {
+        Credential::Own(b) => app.check_pin(&b.name, &b.pin, ip, false).await,
+        Credential::Token(t) => app.check_token(&t, ip).await,
+    }
+}
+
 fn reads(app: &App, ip: &str) -> Result<(), SeatError> {
     let now = app.now();
     app.take_seat(|b| b.reads.take(ip, now))
@@ -83,13 +115,14 @@ pub(super) async fn status(
         lobbies,
         privacy: st::SeatPrivacy {
             version: app.privacy().version.clone(),
-            enforced: true,
+            enforced: app.identity().is_none(),
         },
         games: s.games.clone(),
         udp_port: s.udp_port,
         protocol: st::PROTOCOL,
         features: s.features.clone(),
         host_key: s.host_key.clone(),
+        identity: app.identity().map(|i| i.issuer().to_owned()),
     };
     Ok(cors(no_store(StatusCode::OK, &status)))
 }
@@ -201,7 +234,7 @@ pub(super) async fn lookup(
     Ok(no_store(StatusCode::OK, &answer))
 }
 
-fn register_refusal(e: RegisterError) -> SeatError {
+pub(super) fn register_refusal(e: RegisterError) -> SeatError {
     match e {
         RegisterError::Banned => SeatError::new(SeatCode::Banned, "banned from this server"),
         RegisterError::NameInvalid(_) => SeatError::new(
@@ -228,6 +261,7 @@ pub(super) async fn register(
     raw: Body,
 ) -> Result<Response, SeatError> {
     let req: st::RegisterRequest = body(raw).await?;
+    app.own_accounts()?;
     if app.registry().ip_banned(&ip)? {
         return Err(register_refusal(RegisterError::Banned));
     }
@@ -307,18 +341,23 @@ pub(super) async fn self_delete(
     Path(name): Path<String>,
     raw: Body,
 ) -> Result<Response, SeatError> {
-    let b: st::PinBody = body(raw).await?;
-    let (profile, stored) = app.check_pin(&name, &b.pin, &ip, true).await?;
+    let gone = match credential::<st::PinBody>(&app, raw).await? {
+        Credential::Own(b) => {
+            let (profile, stored) = app.check_pin(&name, &b.pin, &ip, true).await?;
+            let now = app.now();
+            app.registry().self_delete(&profile.key, &stored.phc, now)?
+        }
+        Credential::Token(t) => app.erase_account(&name, &t).await?,
+    };
     let now = app.now();
-    let gone = app.registry().self_delete(&profile.key, &stored.phc, now)?;
     let Some(gone) = gone else {
         return Err(SeatError::new(
             SeatCode::ProfileNotFound,
             "no profile has this gamertag on this server",
         ));
     };
-    app.hub().end_name(&profile.key, EndReason::SignOut, now);
-    tracing::info!(name = %profile.key, "profile deleted by its owner");
+    app.hub().end_name(&gone.key, EndReason::SignOut, now);
+    tracing::info!(name = %gone.key, "profile deleted by its owner");
     // Then its game rows (DESIGN.md §7.3): the registry row is gone first.
     app.profile_erased(gone.ids.iter().map(|g| g.xuid).collect())
         .await;
@@ -333,10 +372,10 @@ pub(super) async fn sign_in(
     Extension(ClientHash(ip)): Extension<ClientHash>,
     raw: Body,
 ) -> Result<Response, SeatError> {
-    let b: st::PresenceSignIn = body(raw).await?;
+    let who = credential(&app, raw).await?;
     let now = app.now();
     app.take_seat(|bk| bk.presence_ip.take(&ip, now))?;
-    let (profile, stored) = app.check_pin(&b.name, &b.pin, &ip, false).await?;
+    let (profile, stored) = authenticate(&app, who, &ip).await?;
     let now = app.now();
     let token = app
         .hub()
@@ -348,7 +387,7 @@ pub(super) async fn sign_in(
         ttl_ms: PRESENCE_TTL_MS,
         privacy_accepted: app.accepted(&profile),
         privacy_version: app.privacy().version.clone(),
-        privacy_enforced: true,
+        privacy_enforced: app.identity().is_none(),
         profiles: profile.vm_profiles(),
     };
     Ok(no_store(StatusCode::OK, &answer))
@@ -716,6 +755,7 @@ pub(super) async fn friend_add(
 ) -> Result<Response, SeatError> {
     let me = app.member(&headers)?;
     let add: st::FriendAdd = body(raw).await?;
+    app.own_accounts()?;
     let now = app.now();
     let key = me.profile.key.clone();
     app.take_seat(|b| {
@@ -755,6 +795,7 @@ pub(super) async fn friend_accept(
     Path(name): Path<String>,
 ) -> Result<Response, SeatError> {
     let me = app.member(&headers)?;
+    app.own_accounts()?;
     friend_act(&app, &me)?;
     let now = app.now();
     app.registry()
@@ -771,6 +812,7 @@ pub(super) async fn friend_remove(
     Path(name): Path<String>,
 ) -> Result<Response, SeatError> {
     let me = app.me(&headers)?;
+    app.own_accounts()?;
     friend_act(&app, &me)?;
     let rel = app
         .registry()
@@ -1090,13 +1132,13 @@ pub(super) async fn session_create(
     headers: HeaderMap,
     raw: Body,
 ) -> Result<Response, SeatError> {
-    let b: st::PresenceSignIn = body(raw).await?;
+    let who = credential(&app, raw).await?;
     let game = game_header(&app, &headers, true)?.ok_or_else(game_required)?;
     let now = app.now();
     if !crate::config::is_private_source(addr.0) {
         app.take_seat(|bk| bk.join_ip.take(&ip, now))?;
     }
-    let (profile, stored) = app.check_pin(&b.name, &b.pin, &ip, false).await?;
+    let (profile, stored) = authenticate(&app, who, &ip).await?;
     app.consent(&profile)?;
     if profile.game(&game).is_none() {
         return Err(SeatError::storage());
@@ -1226,6 +1268,30 @@ pub(super) async fn session_activity(
             u64::try_from(ms).unwrap_or(1).div_ceil(1000),
         )),
     }
+}
+
+/// `PUT /seat/v1/sessions/{id}/identity {identityToken}` (bearer session key, `X-Fi-Game`): the
+/// player's fresh token; 404 `IDENTITY_LOCAL` at a server that keeps its own accounts.
+pub(super) async fn session_identity(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    raw: Body,
+) -> Result<StatusCode, SeatError> {
+    let now = app.now();
+    let (s, _) = session_of(&app, &headers, &id, now)?;
+    app.take_seat(|b| b.poll.take(&s.id, now))?;
+    let b: st::IdentitySignIn = body(raw).await?;
+    app.refresh_token(&s.name_key, &s.pin_hash, &b.identity_token)
+        .await
+        .map_err(|mut e| {
+            if e.code == SeatCode::IdentityLocal {
+                e.status = Some(404);
+            }
+            e
+        })?;
+    heard(&app, &s, now)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /seat/v1/sessions/{id}` (bearer session key, `X-Fi-Game`; idempotent: a wrong key or

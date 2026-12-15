@@ -65,6 +65,7 @@ fn announcer(dir: &std::path::Path, beholder: &str) -> Arc<Announcer> {
         beholder: beholder.to_owned(),
         endpoint: "https://play.example.net".into(),
         region: "sa-east".into(),
+        identity: Some("https://id.example.net".into()),
     };
     Arc::new(Announcer::new(&folder, listing).unwrap())
 }
@@ -104,6 +105,7 @@ async fn an_announce_and_a_withdraw_are_signed_and_the_key_is_kept() {
         [
             "capacity",
             "endpoint",
+            "identity",
             "issuedAt",
             "meta",
             "name",
@@ -113,6 +115,7 @@ async fn an_announce_and_a_withdraw_are_signed_and_the_key_is_kept() {
             "version"
         ]
     );
+    assert_eq!(v["identity"], "https://id.example.net");
     assert_eq!(v["players"], 16, "never over the capacity");
     assert_eq!(
         v["meta"],

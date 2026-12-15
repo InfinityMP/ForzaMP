@@ -22,6 +22,8 @@ ed25519-dalek = "=3.0.0"
 fi-auth = { path = "../../crates/fi-auth" }
 # Game rules of the Official Lobbies' agents.
 fi-domain = { path = "../../crates/fi-domain" }
+# Accounts at an Identity Provider: token checks, friends, who may still play.
+fi-identity = { path = "../../crates/fi-identity" }
 fi-protocol = { path = "../../crates/fi-protocol" }
 fi-registry = { path = "../../crates/fi-registry" }
 fi-runtime = { path = "../../crates/fi-runtime" }

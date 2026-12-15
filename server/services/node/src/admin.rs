@@ -120,6 +120,19 @@ fn reset_pin(data: &Path, registry: &mut Registry, key: &str, now: i64) -> ExitC
             return ExitCode::from(70);
         }
     }
+    match registry.has_account(key) {
+        Ok(false) => {}
+        Ok(true) => {
+            eprintln!(
+                "forzamp-server: this player signs in at the Identity Provider and has no PIN"
+            );
+            return ExitCode::from(1);
+        }
+        Err(e) => {
+            eprintln!("forzamp-server: {e}");
+            return ExitCode::from(70);
+        }
+    }
     use crate::manage::PinError;
     let made = crate::manage::peppers(data).and_then(|p| crate::manage::mint_pin(&p));
     let (pin, stored) = match made {

@@ -466,8 +466,8 @@ fn the_registry_file_persists_and_migrates() {
         let mut r = Registry::open(&path).unwrap();
         assert_eq!(
             r.schema_version().unwrap(),
-            5,
-            "v2 pin_handout (B1b), v3 shared XUIDs (B1k), v4 consent and reports (CR-S152), v5 game sessions (CR-S157)"
+            6,
+            "v2 pin_handout (B1b), v3 shared XUIDs (B1k), v4 consent and reports (CR-S152), v5 game sessions (CR-S157), v6 provider accounts"
         );
         r.register("Keeper", &stored(), "ip-a", T0).unwrap();
         for i in 0..5 {

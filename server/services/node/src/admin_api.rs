@@ -604,6 +604,12 @@ async fn kick(State(admin): State<Arc<Admin>>, Path(gamertag): Path<String>) -> 
 
 async fn reset_pin(State(admin): State<Arc<Admin>>, Path(gamertag): Path<String>) -> Answer {
     let p = named(&admin, &gamertag)?;
+    if admin.node.lobby.registry().has_account(&p.key)? {
+        return Err(Refusal::rule(
+            "gamertag",
+            "this player signs in at the Identity Provider and has no PIN here",
+        ));
+    }
     let dir = admin.folder.dir.clone();
     let made = tokio::task::spawn_blocking(move || {
         crate::manage::peppers(&dir).and_then(|pp| crate::manage::mint_pin(&pp))

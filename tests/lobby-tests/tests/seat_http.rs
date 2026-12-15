@@ -861,6 +861,9 @@ async fn zz_every_contract_code_is_exercised() {
                     | "IN_LOBBY" | "BARRED" | "LOBBY_FULL" | "INVITE_ONLY" | "FRIENDS_ONLY"
                     | "REQUEST_OPEN" | "REQUEST_LIMIT" | "NOT_LEADER" | "NO_LOBBY"
                     | "NOT_FRIEND" | "FRIEND_OFFLINE" | "PENDING_LIMIT" | "INVITE_NOT_FOUND"
+                    // An Identity Provider's accounts: exercised in identity.rs.
+                    | "TOKEN_INVALID" | "IDENTITY_LOCAL" | "IDENTITY_REMOTE"
+                    | "IDENTITY_UNAVAILABLE"
                     | "INVITE_EXPIRED" | "REQUEST_GONE" | "REQUEST_ELSEWHERE" | "NOT_ALLOWED"
                 )
             })

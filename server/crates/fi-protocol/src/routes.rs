@@ -441,6 +441,8 @@ pub mod seat {
     pub const SESSION: &str = "/seat/v1/sessions/{id}";
     /// `PUT` (bearer session key, `X-Fi-Game`) `ActivityReport` → 204 (CR-S173, §10.6).
     pub const SESSION_ACTIVITY: &str = "/seat/v1/sessions/{id}/activity";
+    /// `PUT` (bearer session key, `X-Fi-Game`) `IdentitySignIn` → 204 (§14).
+    pub const SESSION_IDENTITY: &str = "/seat/v1/sessions/{id}/identity";
 }
 
 /// `/vm/v1`: the VM lobbies, the relay grant keys and R1's handout (LOBBY_API.md, REGISTRY_API.md

@@ -290,13 +290,22 @@ pub enum SeatCode {
     ShuttingDown,
     /// 503 with `Retry-After: 5`: the Argon2 permits are busy (**[FI]**).
     ServiceUnavailable,
+    /// 401: an identity token this server does not take (§14).
+    TokenInvalid,
+    /// 400 (404 on `/identity`): an identity token at a server that keeps its own accounts (§14).
+    IdentityLocal,
+    /// 400: a PIN, a registration or a friend write at a server whose accounts live at an Identity
+    /// Provider (§14).
+    IdentityRemote,
+    /// 503 with `Retry-After: 5`: the Identity Provider's keys could not be read yet (§14).
+    IdentityUnavailable,
     /// 500: a storage failure (no detail).
     RegistryError,
 }
 
 impl SeatCode {
     /// Every code, in the contract's order.
-    pub const ALL: [SeatCode; 57] = [
+    pub const ALL: [SeatCode; 61] = [
         Self::RequestInvalid,
         Self::TooLarge,
         Self::NameInvalid,
@@ -353,6 +362,10 @@ impl SeatCode {
         Self::NotAllowed,
         Self::ShuttingDown,
         Self::ServiceUnavailable,
+        Self::TokenInvalid,
+        Self::IdentityLocal,
+        Self::IdentityRemote,
+        Self::IdentityUnavailable,
         Self::RegistryError,
     ];
 
@@ -415,6 +428,10 @@ impl SeatCode {
             Self::NotAllowed => "NOT_ALLOWED",
             Self::ShuttingDown => "SHUTTING_DOWN",
             Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
+            Self::TokenInvalid => "TOKEN_INVALID",
+            Self::IdentityLocal => "IDENTITY_LOCAL",
+            Self::IdentityRemote => "IDENTITY_REMOTE",
+            Self::IdentityUnavailable => "IDENTITY_UNAVAILABLE",
             Self::RegistryError => "REGISTRY_ERROR",
         }
     }
@@ -429,8 +446,10 @@ impl SeatCode {
             | Self::ReportSelf
             | Self::ReportInvalid
             | Self::GameRequired
-            | Self::GameInvalid => 400,
-            Self::PinWrong | Self::PresenceNotFound => 401,
+            | Self::GameInvalid
+            | Self::IdentityLocal
+            | Self::IdentityRemote => 400,
+            Self::PinWrong | Self::PresenceNotFound | Self::TokenInvalid => 401,
             Self::NameReserved
             | Self::Banned
             | Self::PrivacyRequired
@@ -475,7 +494,10 @@ impl SeatCode {
             | Self::NotAllowed => 409,
             Self::RateLimited => 429,
             Self::RegistryError => 500,
-            Self::ServiceUnavailable | Self::QueueFull | Self::ShuttingDown => 503,
+            Self::ServiceUnavailable
+            | Self::QueueFull
+            | Self::ShuttingDown
+            | Self::IdentityUnavailable => 503,
         }
     }
 
@@ -590,6 +612,21 @@ impl std::fmt::Debug for PresenceSignIn {
     }
 }
 
+/// The body of a sign-in, a session, `PUT /seat/v1/sessions/{id}/identity` and a self delete at a
+/// server whose accounts live at an Identity Provider (§14).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdentitySignIn {
+    /// The player's token for this server.
+    pub identity_token: String,
+}
+
+impl std::fmt::Debug for IdentitySignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("IdentitySignIn { identity_token: [REDACTED] }")
+    }
+}
+
 /// `POST /seat/v1/presence` → 200.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -604,7 +641,7 @@ pub struct PresenceAnswer {
     pub privacy_accepted: bool,
     /// The current policy version.
     pub privacy_version: String,
-    /// Always `true` (**[FI]**).
+    /// `true`, except where an Identity Provider asks for consent (§14).
     pub privacy_enforced: bool,
     /// **[FI]** One per game.
     pub profiles: Vec<VmProfile>,
@@ -1129,7 +1166,7 @@ pub struct ReportAnswer {
 pub struct SeatPrivacy {
     /// The current policy version.
     pub version: String,
-    /// Always `true`.
+    /// `true`, except where an Identity Provider asks for consent (§14).
     pub enforced: bool,
 }
 
@@ -1166,6 +1203,9 @@ pub struct SeatStatus {
     /// Ed25519 public key; absent on an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key: Option<String>,
+    /// The Identity Provider whose accounts play here (§14); absent on a server with its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
 }
 
 /// A game session (§10.2): `POST /seat/v1/sessions` → 201 (with `sessionKey`), `GET` → 200.

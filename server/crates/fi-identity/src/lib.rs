@@ -9,6 +9,7 @@
 //!
 //! The calls block; run them off the request threads. Errors never carry a token or a body.
 
+pub use identity_token::{Claims, TokenError, Verifier};
 use serde::Deserialize;
 use std::ops::Range;
 use std::time::Duration;
@@ -182,6 +183,17 @@ impl Client {
             return Err(Error::Malformed);
         }
         Ok(answer.keys)
+    }
+
+    /// A verifier that knows the keys now.
+    pub fn verifier(&self) -> Result<Verifier, Error> {
+        let mut verifier = Verifier::new(&self.issuer);
+        for key in self.keys()? {
+            verifier
+                .add(&key.kid, &key.public_key)
+                .map_err(|_| Error::Malformed)?;
+        }
+        Ok(verifier)
     }
 
     /// The friends of `token`'s player.

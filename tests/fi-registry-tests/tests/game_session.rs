@@ -30,7 +30,7 @@ fn session(id: char, name: &str, at: i64) -> StoredSession {
 #[test]
 fn sessions_are_found_by_key_hash_and_the_newest_create_wins() {
     let mut r = Registry::open_in_memory().unwrap();
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     r.register("Ann", &stored(), "ip-a", T0).unwrap();
     r.register("Bob", &stored(), "ip-b", T0).unwrap();
     let ka = [1u8; 32];

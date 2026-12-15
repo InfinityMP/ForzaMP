@@ -10,6 +10,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The token format, shared with the provider.
+identity-token = { git = "https://github.com/InfinityMP/NobodyPlaysLonelyNow", rev = "35fb413fd04986fa2a3c170a686f140f8727a082" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 # The HTTP client the directory announce uses (the same pin).

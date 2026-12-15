@@ -152,6 +152,12 @@ CREATE TABLE game_session (
 CREATE INDEX game_session_name ON game_session (name_key);
 CREATE INDEX game_session_used ON game_session (last_used_ms);
 "#,
+    // v6: the account at an Identity Provider a row belongs to; both NULL for a PIN profile.
+    r#"
+ALTER TABLE profile ADD COLUMN issuer TEXT;
+ALTER TABLE profile ADD COLUMN uid TEXT;
+CREATE UNIQUE INDEX profile_account ON profile (issuer, uid) WHERE uid IS NOT NULL;
+"#,
 ];
 
 /// The schema version this build writes (`user_version`).
@@ -1493,7 +1499,7 @@ impl Registry {
     /// One transaction: retires the name's (xuid, profile id) pairs, deletes its `pin_handout`
     /// rows and the reports it filed, then the profile (cascading its ids, locks, friendships and
     /// requests). With `only_hash`, nothing happens unless the row still has that PIN hash.
-    fn erase(
+    pub(crate) fn erase(
         &mut self,
         profile: Profile,
         only_hash: Option<&str>,
@@ -1591,7 +1597,7 @@ impl Registry {
 
     // ---- friends (§4) -------------------------------------------------------------------------
 
-    fn ordered<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+    pub(crate) fn ordered<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
         if a < b { (a, b) } else { (b, a) }
     }
 

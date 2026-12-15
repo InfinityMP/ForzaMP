@@ -13,6 +13,7 @@
 //! | [`pin`] | `Argon2id(HMAC-SHA-256(pepper, pin))`, the equal-work verify of an unknown name, PIN minting |
 //! | [`limits`] | Sliding-window counters of the memory buckets (SEAT_API.md §13, LOBBY_API.md) |
 //! | [`Registry`] | Names, XUIDs, locks and backoff, bans, retired ids, consent, friends, self delete, owner operations |
+//! | [`AccountSignIn`] | Profiles whose account lives at an Identity Provider |
 //! | [`report`] | Abuse reports (SEAT_API.md §7): one open per profile, kept 90 days |
 //! | [`handout`] | R1's sealed PIN handout (`pin_handout`, XChaCha20-Poly1305 under the VM-only handout key) |
 //! | [`seed`] | The one-time import of production's names and friendships (§7) |
@@ -24,6 +25,7 @@
 
 pub mod game_session;
 pub mod handout;
+mod identity;
 pub mod limits;
 pub mod pin;
 pub mod report;
@@ -31,6 +33,7 @@ pub mod secrets;
 pub mod seed;
 mod store;
 
+pub use identity::AccountSignIn;
 pub use store::{
     Attempt, BanRow, ClaimNameError, FriendAdded, FriendError, FriendRow, FriendState, GameId,
     LockScope, Profile, RegisterError, Registry, Relation, SCHEMA_VERSION, StoreError,

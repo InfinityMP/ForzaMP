@@ -122,6 +122,8 @@ pub struct Settings {
     pub agents: Vec<crate::routes::agent::AgentHost>,
     /// `FI_LOBBY_RELAYS`: the trusted relays, in preference order (LOBBY_API.md §5).
     pub relays: Vec<crate::relays::Relay>,
+    /// The Identity Provider whose accounts play here; `None`: the server keeps its own.
+    pub identity: Option<crate::routes::identity::IdentitySettings>,
 }
 
 impl Default for Settings {
@@ -141,6 +143,7 @@ impl Default for Settings {
             extra_reserved: Vec::new(),
             agents: Vec::new(),
             relays: Vec::new(),
+            identity: None,
         }
     }
 }

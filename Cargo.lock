@@ -638,6 +638,7 @@ dependencies = [
 name = "fi-identity"
 version = "0.1.0"
 dependencies = [
+ "identity-token",
  "serde",
  "serde_json",
  "ureq",
@@ -660,6 +661,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "fi-auth",
  "fi-domain",
+ "fi-identity",
  "fi-protocol",
  "fi-registry",
  "fi-runtime",
@@ -687,6 +689,7 @@ dependencies = [
  "fi-protocol",
  "fi-registry",
  "http-body-util",
+ "identity-token",
  "lobby-engine",
  "serde_json",
  "tokio",
@@ -707,6 +710,7 @@ dependencies = [
  "fi-gamedata",
  "fi-gamedata-build",
  "fi-gamedb",
+ "fi-identity",
  "fi-lobby",
  "fi-peerdata",
  "fi-protocol",
@@ -1131,6 +1135,17 @@ dependencies = [
  "pin-project-lite",
  "tokio",
  "tower-service",
+]
+
+[[package]]
+name = "identity-token"
+version = "0.1.0"
+source = "git+https://github.com/InfinityMP/NobodyPlaysLonelyNow?rev=35fb413fd04986fa2a3c170a686f140f8727a082#35fb413fd04986fa2a3c170a686f140f8727a082"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek 2.2.0",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

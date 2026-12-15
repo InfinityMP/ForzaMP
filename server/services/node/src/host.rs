@@ -366,6 +366,7 @@ pub(crate) fn resolve(
         games: Vec::new(),
         features: vec!["queue".into()],
         bind,
+        identity: crate::settings::identity(toml)?,
         ..Settings::default()
     };
     Ok(Resolved {
@@ -519,6 +520,8 @@ async fn serve(
         std::time::Duration::from_secs(60),
     )
     .spawn();
+    // Whether the players of an Identity Provider may still play; returns at once without one.
+    let watching = tokio::spawn(lobby.clone().watch_players());
     // The engine child (M1: the agent role).
     let stop_engine = Arc::new(tokio::sync::Notify::new());
     let exe = std::env::current_exe().unwrap_or_else(|_| "forzamp-server".into());
@@ -637,6 +640,9 @@ async fn serve(
             a.public_key()
         ));
     }
+    if let Some(i) = &lobby.settings().identity {
+        say(&format!("Players sign in at {}.", i.issuer));
+    }
     say(&format!("Data folder: {}", folder.dir.display()));
     if made.token.is_some() {
         say(&token_notice(&folder.admin_token()));
@@ -691,6 +697,7 @@ async fn serve(
     };
     fi_lobby::serve::run(listener, router, limits, shutdown).await;
     tasks.abort();
+    watching.abort();
     if let Some(t) = announcing {
         // An announce on its way ends first, or it would put the listing back.
         t.abort();
