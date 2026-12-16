@@ -404,8 +404,8 @@ mod tests {
     #[tokio::test]
     async fn a_loopback_query_is_answered_and_off_stops_it() {
         let f: FactsFn = Arc::new(|| facts("Loop"));
-        // A free high port, then discovery on it.
-        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        // A high port free on every interface, as discovery binds it.
+        let port = std::net::UdpSocket::bind("0.0.0.0:0")
             .unwrap()
             .local_addr()
             .unwrap()

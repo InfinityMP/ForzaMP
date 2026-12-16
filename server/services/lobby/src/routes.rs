@@ -515,7 +515,7 @@ async fn client_address(State(app): State<App>, mut request: Request, next: Next
     {
         tracing::warn!(
             "a loopback peer was served in peer mode: behind a local proxy or tunnel every player \
-             shares one address (one ip_hash for limits and bans); see FI_LOBBY_CLIENT_ADDRESS"
+             shares one address (one ip_hash for limits and bans); see the client_address setting"
         );
     }
     let https = from_proxy

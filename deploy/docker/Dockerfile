@@ -40,8 +40,8 @@ FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tini \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd --system --gid 10001 forzamp \
- && useradd --system --uid 10001 --gid 10001 --home-dir /var/lib/forzamp-server forzamp \
+ && groupadd --gid 10001 forzamp \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /var/lib/forzamp-server --shell /usr/sbin/nologin forzamp \
  && install -d -m 700 -o forzamp -g forzamp /var/lib/forzamp-server
 COPY --from=build /usr/local/bin/forzamp-server /usr/local/bin/forzamp-server
 COPY --chmod=755 deploy/docker/entrypoint.sh /usr/local/bin/forzamp-entrypoint
