@@ -14,6 +14,8 @@ const ROSTER_ENDED_SECS: i64 = 60;
 
 /// The caller's own seat, as §15.4 shows it (the route adds the UDP endpoint).
 pub struct SeatFacts {
+    /// The name key of the seat's player.
+    pub name: String,
     /// The lobby's game.
     pub game: String,
     /// `reserved` or `seated`.
@@ -137,6 +139,7 @@ impl LobbyState {
     pub(super) fn seat_facts(&self, m: &Member) -> SeatFacts {
         let reserved = m.role == Role::Reserved;
         SeatFacts {
+            name: m.who.key.clone(),
             game: self.game.clone(),
             state: if reserved { "reserved" } else { "seated" },
             grant_id: m.grant_id.clone(),

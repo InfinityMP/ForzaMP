@@ -435,6 +435,8 @@ pub mod seat {
     pub const SESSION_ACTIVITY: &str = "/seat/v1/sessions/{id}/activity";
     /// `PUT` (bearer session key, `X-Fi-Game`) `IdentitySignIn` → 204 (§14).
     pub const SESSION_IDENTITY: &str = "/seat/v1/sessions/{id}/identity";
+    /// `PUT` (bearer session key, `X-Fi-Game`) `HostOffer` → `HostPass`.
+    pub const SESSION_HOST: &str = "/seat/v1/sessions/{id}/host";
 }
 
 /// `/vm/v1`: the VM lobbies and the relay grant keys (LOBBY_API.md; OD-253). *public* routes say so; every other route takes the presence bearer of
@@ -678,6 +680,7 @@ mod tests {
         seat::REPORTS,
         seat::SESSIONS,
         seat::SESSION,
+        seat::SESSION_HOST,
     ];
     const VM: &[&str] = &[
         vm::EVENTS,

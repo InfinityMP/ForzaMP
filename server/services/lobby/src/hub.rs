@@ -7,12 +7,14 @@
 
 mod admin;
 mod freeroam;
+mod hosting;
 mod lobbies;
 mod official;
 mod presence;
 mod roster;
 mod seats;
 
+pub use hosting::{HostAsk, HostPass, PlayerRoute};
 pub use lobbies::{Invited, Joined, private_activity};
 pub use official::{AgentRef, AgentSettings, GroupSession};
 pub use presence::Presence;
@@ -187,6 +189,8 @@ struct LobbyState {
     game: String,
     host: Option<Who>,
     official: Option<String>,
+    /// The player on whose PC it runs (hub/hosting.rs); `None`: the server's, or hosted.
+    owner: Option<String>,
     name: Option<String>,
     seats: u32,
     created_ms: i64,
@@ -240,6 +244,11 @@ pub struct InGameSession {
 }
 
 impl LobbyState {
+    /// Anyone's: neither private, nor hosted, nor a player's own spare.
+    fn public(&self) -> bool {
+        self.host.is_none() && self.private.is_none() && self.owner.is_none()
+    }
+
     fn players(&self) -> u32 {
         u32::try_from(self.members.len()).unwrap_or(u32::MAX) + u32::from(self.host.is_some())
     }
@@ -447,6 +456,8 @@ pub struct Hub {
     ended_by_operator: HashSet<String>,
     /// Official Lobbies' agent state (hub/official.rs).
     official: official::OfficialState,
+    /// The players' PCs that run private lobbies (hub/hosting.rs).
+    players: hosting::PlayerHosts,
     /// The memory buckets.
     pub buckets: Buckets,
     /// The free-roam store (LOBBY_API.md §8).
@@ -474,6 +485,7 @@ impl Hub {
             ended: HashMap::new(),
             ended_by_operator: HashSet::new(),
             official: official::OfficialState::default(),
+            players: hosting::PlayerHosts::default(),
             buckets: Buckets::default(),
             freeroam: Default::default(),
             social: Default::default(),
@@ -604,6 +616,7 @@ impl Hub {
             game: game.to_owned(),
             host: Some(host.clone()),
             official: None,
+            owner: None,
             name: body.name,
             seats: body.seats,
             created_ms: now,
@@ -1488,6 +1501,7 @@ impl Hub {
                 game: game.to_owned(),
                 host: None,
                 official: Some(vm_id.to_owned()),
+                owner: None,
                 name: None,
                 seats: max_players,
                 created_ms: now,
@@ -1519,8 +1533,7 @@ impl Hub {
             .lobbies
             .values()
             .filter(|l| {
-                l.host.is_none()
-                    && l.private.is_none()
+                l.public()
                     && l.game == game
                     && lobbies::rules(game).public
                     && !self.official.groups_has(&l.id)
@@ -1557,8 +1570,7 @@ impl Hub {
         now: i64,
     ) -> Result<lb::LobbyGrant, LobbyRefusal> {
         let l = self.lobbies.get(id).ok_or(LobbyRefusal::NotFound)?;
-        if l.host.is_some()
-            || l.private.is_some()
+        if !l.public()
             || l.game != game
             || !lobbies::rules(game).public
             || self.official.groups_has(id)
@@ -1687,6 +1699,7 @@ impl Hub {
             self.end_lobby(&id, "host_timeout", now);
         }
         self.official_tick(now);
+        self.hosts_tick(now);
         let lapsed: Vec<String> = self
             .lobbies
             .values()

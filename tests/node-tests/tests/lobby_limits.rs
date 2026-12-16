@@ -46,6 +46,9 @@ fn the_agent_child_is_started_with_that_max_worlds() {
     let args = EngineArgs {
         exe: "forzamp-server".into(),
         server_url: "http://127.0.0.1:8140".into(),
+        vm_id: "local".into(),
+        any_http: false,
+        announce_seconds: None,
         key_file: "/srv/forzamp/keys/agent.key".into(),
         bind: "0.0.0.0:8140".into(),
         control: "/srv/forzamp/engine.sock".into(),

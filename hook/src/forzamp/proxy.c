@@ -49,6 +49,10 @@
    only to the session's address (a host naming someone else's address cannot aim the players'
    traffic at it for longer). */
 #define PX_SPRAY_MS 30000u
+/* a world that has not answered a proof for this long is lost: every address of the seat is tried again */
+#ifndef PX_SILENT_MS
+#define PX_SILENT_MS 45000u
+#endif
 #define PX_STUN_WAIT_MS 1500u
 #define PX_KEEPALIVE_MS 15000u
 
@@ -168,8 +172,7 @@ static void px_number(PxLine *l, unsigned long long v) {
 }
 
 /* "a.b.c.d:port" or "[v6]:port" (n characters) -> `out` (IPv4 as ::ffff:a.b.c.d). */
-/* OD-208: no server reply is parsed any more (the punch exchange is gone); proxy_test.c builds its addresses with it */
-__attribute__((unused)) static int px_parse(const char *text, size_t n, PxAddr *out) {
+static int px_parse(const char *text, size_t n, PxAddr *out) {
     wchar_t host[64];
     size_t start = 0, end = 0, colon = 0;
     if (n < 4 || n >= ARRAY_COUNT(host)) {
@@ -341,12 +344,33 @@ static void px_proof_reset(void) {
     fi_udp_zero(px_proofs,sizeof(px_proofs));
     InterlockedExchange(&px_game_proved,0);InterlockedExchange(&px_hook_proved,0);px_game_at=px_hook_at=0;
 }
-/* 4.0: a new seat's context starts the proof again, towards its one endpoint only. */
+/* The seat's addresses: its udpEndpoint first, then every udpCandidates entry (a lobby on a player's PC answers at
+   the PC's own addresses too; the first to prove itself is the world). */
+static void px_seat_candidates(void) {
+    if(fi_launch_dev()) {
+        char text[512];PxAddr at;size_t n=fi_launch_dev_endpoint(text,80);
+        if(n && px_parse(text,n,&at))px_initial=at;
+        px_add_candidate(&px_initial);
+        n=fi_launch_dev_candidates(text,sizeof(text));
+        for(size_t from=0;from<n;) {
+            size_t end=from;while(end<n && text[end]!=',')++end;
+            if(px_parse(text+from,end-from,&at))px_add_candidate(&at);
+            from=end+1;
+        }
+    } else px_add_candidate(&px_initial);
+}
+/* The relay's question to a new address: 38 bytes a player sends back as they are, so that nobody can aim a lobby's
+   traffic at an address that did not ask for it. Only to where this seat's lobby may be. */
+static int px_echo(const unsigned char *packet,int n,const PxAddr *from) {
+    if(n!=38 || !memory_equal(packet,"FLNK\x01\x07",6) || !px_is_candidate(from))return 0;
+    px_send(packet,n,from);return 1;
+}
+/* 4.0: a new seat's context starts the proof again, towards its own addresses only. */
 static int px_proof_context(unsigned char *context) {
     unsigned long serial=0;if(!fi_udp_context_get(context,&serial))return 0;
     if(serial!=px_proof_serial) {
         px_proof_reset();px_have_world=0;px_proof_serial=serial;
-        px_candidate_count=0;px_add_candidate(&px_initial);
+        px_candidate_count=0;px_seat_candidates();
     }return 1;
 }
 /* recvfrom blocks: a pipe revocation may replace the context while it sleeps. */
@@ -434,7 +458,12 @@ static DWORD WINAPI px_thread(void *argument) {
         }
         unsigned char proof_context[89];
         if(px_proof_required()) {
-            if(!px_proof_context(proof_context)) {px_diag(2,2,0);fi_udp_zero(proof_context,89);px_proof_reset();break;}
+            /* e.g. the PC that runs the lobby has another address now: the relay knows it, the old path is dead */
+            if(px_have_world && px_game_at && GetTickCount64()-px_game_at>=PX_SILENT_MS)px_proof_serial=0;
+            unsigned long seat=px_proof_serial;
+            int seated=px_proof_context(proof_context);
+            if(seat!=px_proof_serial)started=now; /* another seat: its own 30 seconds */
+            if(!seated) {px_diag(2,2,0);fi_udp_zero(proof_context,89);px_proof_reset();break;}
             px_diag(1,2,0);
             px_proof_tick(proof_context); /* the FIUP hello and its re-proofs keep the path; no probes or keep-alives */
         }
@@ -448,6 +477,7 @@ static DWORD WINAPI px_thread(void *argument) {
         }
         px_from(from_raw, &from);
         if(px_diag_rx!=0xffffffffUL)px_diag_rx++;
+        if(px_echo(packet,n,&from)) {fi_udp_zero(proof_context,89);continue;}
         if(px_proof_required() && px_proof_received(packet,n,&from,proof_context,started)) {fi_udp_zero(proof_context,89);continue;}
         fi_udp_zero(proof_context,89);
         unsigned kind = 0;
@@ -670,7 +700,7 @@ int azimuth_proxy_start(const void *world, void *local) {
     l.text[0] = 0;
     px_text(&l, "PROXY: on, port ");
     px_number(&l, px_local_port);
-    px_text(&l, "; the seat's one udpEndpoint, no STUN.\r\n");
+    px_text(&l, "; the seat's addresses, no STUN.\r\n");
     log_append(l.text);
     return 1;
 }

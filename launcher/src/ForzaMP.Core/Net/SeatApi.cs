@@ -121,6 +121,9 @@ internal sealed record FriendList(long Cursor, IReadOnlyList<Friend> Friends, IR
 internal sealed record LobbySeat(string LobbyId, string Game, LobbyKind Kind, string? Activity, string State, string GrantId, string UdpKey, string UdpEndpoint,
     string HostXuid, long? ExpiresAt, GameSessionRef? GameSession = null)
 {
+    /// <summary>Where else the same lobby may answer (one on a player's PC), <c>address:port</c> joined by commas; null for none.</summary>
+    public string? UdpCandidates { get; init; }
+
     public override string ToString() => $"LobbySeat {{ {LobbyId}, {Game}, {Kind}, {Activity}, {State} }}";
 }
 
@@ -727,7 +730,11 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             return null;
         }
         return new LobbySeat(lobby, s.At("game").Str() ?? "", Kind(s.At("kind")) ?? LobbyKind.Open, s.At("activity").Str(), s.At("state").Str() ?? "reserved",
-            grant, key, endpoint, host, s.At("expiresAt").Long(), ParseGameSession(s.At("gameSession")));
+            grant, key, endpoint, host, s.At("expiresAt").Long(), ParseGameSession(s.At("gameSession")))
+        {
+            UdpCandidates = s.At("udpCandidates") is { ValueKind: JsonValueKind.Array } all
+                && string.Join(',', all.EnumerateArray().Take(8).Select(c => ((JsonElement?)c).Str()).Where(c => c is { Length: > 0 })) is { Length: > 0 } joined ? joined : null,
+        };
     }
 
     /// <summary>A seat's <c>gameSession</c> {scid, templateName, name}; null when absent or not that shape.</summary>

@@ -74,6 +74,8 @@ pub const UPNP_REASONS: [&str; 7] = [
 ];
 /// `status.upnp.mappings[].purpose` of the game port (TCP and UDP `port`); M2 adds `link`.
 pub const UPNP_PURPOSE_GAME: &str = "game";
+/// The relay for private lobbies on players' PCs (`relay_port`, UDP).
+pub const UPNP_PURPOSE_LINK: &str = "link";
 
 /// The bare codes of ADMIN_API.md §6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -238,7 +240,7 @@ pub struct AdminUpnp {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpnpMapping {
-    /// [`UPNP_PURPOSE_GAME`]; unknown values: ignore.
+    /// [`UPNP_PURPOSE_GAME`] or [`UPNP_PURPOSE_LINK`]; unknown values: ignore.
     pub purpose: String,
     /// `tcp` or `udp`.
     pub protocol: String,

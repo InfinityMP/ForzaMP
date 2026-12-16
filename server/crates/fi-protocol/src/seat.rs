@@ -641,6 +641,10 @@ pub struct LobbySeat {
     pub udp_key: String,
     /// The server's UDP endpoint `host:port` (as `GameSession.udpEndpoint`).
     pub udp_endpoint: String,
+    /// `ip:port` of the PC the lobby runs on, to try beside `udp_endpoint` (then the relay): the
+    /// first that proves itself is used. Only for a private lobby on another player's PC.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub udp_candidates: Vec<std::net::SocketAddr>,
     /// The FIUP header's host field for this lobby (decimal), opaque.
     pub host_xuid: String,
     /// While `reserved`: when the seat is released unused (Unix seconds).
@@ -679,6 +683,51 @@ impl std::fmt::Debug for LobbySeat {
             .field("expires_at", &self.expires_at)
             .field("game_session", &self.game_session)
             .finish()
+    }
+}
+
+/// Private addresses a [`HostOffer`] keeps.
+pub const HOST_LAN_MAX: usize = 4;
+/// A hosting PC repeats its [`HostOffer`] this often.
+pub const HOST_REFRESH_MS: u64 = 30_000;
+
+/// `PUT /seat/v1/sessions/{id}/host`: the player's PC can run the player's private lobbies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostOffer {
+    /// Standard base64 of its agent's Ed25519 public key, new at every start.
+    pub public_key: String,
+    /// Its engine's loopback UDP port.
+    pub engine_port: u16,
+    /// The local port of its public UDP socket.
+    pub port: u16,
+    /// Its private addresses.
+    #[serde(default)]
+    pub lan: Vec<std::net::IpAddr>,
+}
+
+/// The answer to a [`HostOffer`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPass {
+    /// What its agent signs its calls as.
+    pub vm_id: String,
+    /// Standard base64 of its 16-byte name at the relay.
+    pub host_id: String,
+    /// Standard base64 of the 32-byte key of its frames with the relay, a secret.
+    pub tunnel_key: String,
+    /// The relay's `host:port`.
+    pub relay: String,
+    /// Offer again after this long.
+    pub refresh_ms: u64,
+}
+
+impl std::fmt::Debug for HostPass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostPass")
+            .field("vm_id", &self.vm_id)
+            .field("relay", &self.relay)
+            .finish_non_exhaustive()
     }
 }
 

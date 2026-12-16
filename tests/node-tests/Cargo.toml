@@ -37,13 +37,16 @@ fi-runtime = { path = "../../server/crates/fi-runtime" }
 fi-registry = { path = "../../server/crates/fi-registry" }
 fi-store = { path = "../../server/crates/fi-store" }
 fi-xtsw = { path = "../../server/crates/fi-xtsw" }
+hmac = { version = "=0.13.0" }
 http-body-util = { version = "=0.1.5" }
 rusqlite = { version = "=0.39.0", features = ["bundled"] }
 serde_json = { version = "=1.0.154" }
+sha2 = { version = "=0.11.1" }
 tempfile = { version = "=3.27.0" }
 tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 tower = { version = "=0.5.3", features = ["util"] }
 tracing = "=0.1.44"
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 uuid = { version = "=1.28.0" }
 
 [lints.rust]

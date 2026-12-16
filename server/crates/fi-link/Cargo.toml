@@ -1,0 +1,25 @@
+# What connects the players of a private lobby to the PC of the player who made it: the frames, the
+# relay a server runs (no sockets or clock in its rules) and the edge of the hosting PC.
+[package]
+name = "fi-link"
+version = "0.1.0"
+description = "ForzaMP private lobbies on a player's PC: the relay, and the hosting PC's edge."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "=0.4.3"
+hmac = "=0.13.0"
+sha2 = "=0.11.1"
+socket2 = "=0.6.5"
+tokio = { version = "=1.53.3", features = ["net", "rt", "sync", "time", "macros"] }
+tracing = "=0.1.44"
+
+[dev-dependencies]
+tokio = { version = "=1.53.3", features = ["rt-multi-thread"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

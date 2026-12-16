@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-or-later; see LICENSE.
 using System.Globalization;
 using ForzaMP.Core.Net;
+using ForzaMP.Core.Servers;
 using ForzaMP.Core.Overlay;
 using ForzaMP.Core.Targets;
 
@@ -198,6 +199,7 @@ public sealed partial class Launcher
         // The game session's fields once seated, none before (never a stale session from another server or game). A seat that
         // lapses keeps them: the session and its key live on and the next heartbeat seats it again (SEAT_API.md §10.4), so the
         // file only drops them when the session itself is gone.
+        using var host = new PlayerHost(ServerHost.BundledProgram(LauncherFolder), server, Path.Combine(LauncherFolder, "logs", "private-host.log"), Note, _clock);
         SessionGame? written = null;
         void Write(GameSession? seated)
         {
@@ -254,6 +256,7 @@ public sealed partial class Launcher
                 {
                     Write(tick.Session);
                 }
+                host.Follow(seat.Current); // this PC runs its player's private lobbies while the session lasts
                 var snap = await seat.SnapshotAsync().ConfigureAwait(false);
                 bool running;
                 if (game is not null)

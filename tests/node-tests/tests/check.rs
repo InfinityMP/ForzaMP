@@ -166,6 +166,7 @@ fn no_upnp_is_the_off_object_and_sends_nothing() {
         "--no-lan-discovery",
     ]);
     let r = check::check_with(&a, &AtomicBool::new(false), &|p| fi_node::upnp::Config {
+        relay: None,
         port: p,
         ssdp,
         search_wait: Duration::from_millis(200),
@@ -203,6 +204,7 @@ fn upnp_on_with_no_gateway_settles_and_says_forward_by_hand() {
         "--no-lan-discovery",
     ]);
     let r = check::check_with(&a, &AtomicBool::new(false), &|p| fi_node::upnp::Config {
+        relay: None,
         port: p,
         ssdp,
         search_wait: Duration::from_millis(200),

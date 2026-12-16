@@ -59,8 +59,7 @@ impl HubWorld<'_> {
             .lobbies
             .values()
             .filter(|l| {
-                l.host.is_none()
-                    && l.private.is_none()
+                l.public()
                     && l.game == self.game
                     && l.activity == activity
                     && !l.full()

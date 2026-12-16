@@ -162,6 +162,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("gamedata") => crate::gamedata::cli(&args[1..]),
         Some("backup") => backup_cli(&args[1..]),
         Some("restore") => restore_cli(&args[1..]),
+        Some("private-host") => crate::private_host::main(&args[1..]),
         Some("nat") => lobby_engine::natprobe::main(&args[1..]),
         Some("check") => crate::check::cli(&args[1..]),
         Some("host") => match parse_host(&args[1..]) {

@@ -111,6 +111,8 @@ int fi_launch_protocol(void);
    SESSION_QUEUED/GAME_MISMATCH/... refuses that request): 1 when the game gets the offline answer. */
 int fi_launch_dev(void);
 size_t fi_launch_dev_endpoint(char *out, size_t cap);
+/* The seat's udpCandidates: where else the same lobby may answer (a player's PC), "address:port" joined by commas. */
+size_t fi_launch_dev_candidates(char *out, size_t cap);
 int fi_launch_dev_refused(DWORD status, const unsigned char *body, size_t size);
 /* 4.0 (docs/HOOK.md of the ForzaMP launcher, step 1): 1 for a start with the ForzaMP launcher (no FI_LAUNCH, and
    <Azimuth>\data\forzamp\forzamp.toml names the launcher's local API). */

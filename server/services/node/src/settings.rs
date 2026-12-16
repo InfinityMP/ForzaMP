@@ -31,7 +31,7 @@ pub struct ServerToml {
 }
 
 /// The top-level keys this build knows, with their default as the commented line shows it.
-pub const KEYS: [(&str, &str); 17] = [
+pub const KEYS: [(&str, &str); 18] = [
     ("name", "\"ForzaMP\""),
     ("port", "8140"),
     ("bind", "\"0.0.0.0\""),
@@ -44,6 +44,7 @@ pub const KEYS: [(&str, &str); 17] = [
     ("max_lobbies", "-1"),
     ("lan_discovery", "true"),
     ("lan_discovery_port", "8141"),
+    ("relay_port", "8142"),
     ("beholder_url", "\"\""),
     ("public_endpoint", "\"\""),
     ("region", "\"\""),
@@ -64,6 +65,17 @@ pub fn lan_discovery_port(value: Option<i64>) -> Result<u16, String> {
             .ok()
             .filter(|p| *p > 0)
             .ok_or_else(|| "server.toml lan_discovery_port: 1-65535".to_owned()),
+    }
+}
+
+/// `relay_port`: the UDP port of the relay for private lobbies on players' PCs, default 8142; `0`
+/// turns it off, and every private lobby runs on this server.
+pub fn relay_port(value: Option<i64>) -> Result<Option<u16>, String> {
+    match value {
+        None => Ok(Some(8142)),
+        Some(n) => u16::try_from(n)
+            .map(|p| (p > 0).then_some(p))
+            .map_err(|_| "server.toml relay_port: 0 (off) or 1-65535".to_owned()),
     }
 }
 
@@ -351,6 +363,15 @@ mod tests {
         }
         assert!(of("identity_url = \"https://id.example.net/\"\n", None).is_err());
         assert!(of("public_endpoint = \"play.example.net\"\n", None).is_err());
+    }
+
+    #[test]
+    fn relay_port_is_a_port_or_off() {
+        assert_eq!(relay_port(None), Ok(Some(8142)));
+        assert_eq!(relay_port(Some(0)), Ok(None));
+        assert_eq!(relay_port(Some(9000)), Ok(Some(9000)));
+        assert!(relay_port(Some(-1)).is_err());
+        assert!(relay_port(Some(70_000)).is_err());
     }
 
     #[test]

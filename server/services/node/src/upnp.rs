@@ -28,6 +28,8 @@ const POLL: Duration = Duration::from_millis(200);
 pub struct Config {
     /// The server's `port` (TCP and UDP).
     pub port: u16,
+    /// The relay's port (UDP), when it runs.
+    pub relay: Option<u16>,
     /// Where the SSDP search goes: the multicast group, or a test's loopback responder.
     pub ssdp: SocketAddr,
     /// How long the search listens.
@@ -43,6 +45,7 @@ impl Config {
     pub fn new(port: u16) -> Self {
         Self {
             port,
+            relay: None,
             ssdp: u::SSDP_MULTICAST,
             search_wait: SEARCH_WAIT,
             retry: RETRY,
@@ -60,7 +63,9 @@ enum State {
 
 #[derive(Clone, Debug)]
 struct Entry {
+    purpose: &'static str,
     proto: Proto,
+    port: u16,
     state: State,
     lease: Option<u32>,
     renew_at: Option<u64>,
@@ -73,33 +78,40 @@ struct Report {
     enabled: bool,
     gateway: Option<IpAddr>,
     external: Option<IpAddr>,
-    entries: [Entry; 2],
+    entries: Vec<Entry>,
 }
 
 impl Report {
-    fn new(enabled: bool) -> Self {
+    fn new(enabled: bool, port: u16, relay: Option<u16>) -> Self {
         let state = if enabled {
             State::Failed("pending")
         } else {
             State::Off
         };
-        let entry = |proto| Entry {
+        let entry = |purpose, proto, port| Entry {
+            purpose,
             proto,
+            port,
             state,
             lease: None,
             renew_at: None,
             held: false,
         };
+        let mut entries = vec![
+            entry(adm::UPNP_PURPOSE_GAME, Proto::Tcp, port),
+            entry(adm::UPNP_PURPOSE_GAME, Proto::Udp, port),
+        ];
+        entries.extend(relay.map(|p| entry(adm::UPNP_PURPOSE_LINK, Proto::Udp, p)));
         Self {
             enabled,
             gateway: None,
             external: None,
-            entries: [entry(Proto::Tcp), entry(Proto::Udp)],
+            entries,
         }
     }
 }
 
-/// The server's UPnP: off, or a thread holding the two mappings.
+/// The server's UPnP: off, or a thread holding the mappings.
 pub struct Upnp {
     port: u16,
     report: Arc<Mutex<Report>>,
@@ -122,7 +134,7 @@ impl Upnp {
     pub fn off(port: u16) -> Arc<Self> {
         Arc::new(Self {
             port,
-            report: Arc::new(Mutex::new(Report::new(false))),
+            report: Arc::new(Mutex::new(Report::new(false, port, None))),
             stop: Arc::new(AtomicBool::new(true)),
             thread: Mutex::new(None),
         })
@@ -130,7 +142,7 @@ impl Upnp {
 
     /// Starts the mapping thread; the report says `pending` until the first attempt ends.
     pub fn start(config: Config) -> Arc<Self> {
-        let report = Arc::new(Mutex::new(Report::new(true)));
+        let report = Arc::new(Mutex::new(Report::new(true, config.port, config.relay)));
         let stop = Arc::new(AtomicBool::new(false));
         let port = config.port;
         let thread = {
@@ -148,8 +160,8 @@ impl Upnp {
         })
     }
 
-    /// Stops the thread and removes every mapping the server made (blocking: at most two router
-    /// exchanges of 3 s each after the current one). Idempotent.
+    /// Stops the thread and removes every mapping the server made (blocking: at most one router
+    /// exchange of 3 s each after the current one). Idempotent.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let t = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -160,7 +172,7 @@ impl Upnp {
 
     /// `status.upnp` (SERVER.md §7.1).
     pub fn status(&self) -> AdminUpnp {
-        status_of(self.port, &lock(&self.report))
+        status_of(&lock(&self.report))
     }
 
     /// Where the router lets players in over TCP, while it does.
@@ -187,7 +199,7 @@ impl Upnp {
     }
 }
 
-fn status_of(port: u16, r: &Report) -> AdminUpnp {
+fn status_of(r: &Report) -> AdminUpnp {
     let external = r.external.map(|ip| ip.to_string());
     let mappings: Vec<UpnpMapping> = r
         .entries
@@ -195,11 +207,11 @@ fn status_of(port: u16, r: &Report) -> AdminUpnp {
         .map(|e| {
             let mapped = e.state == State::Mapped;
             UpnpMapping {
-                purpose: adm::UPNP_PURPOSE_GAME.into(),
+                purpose: e.purpose.into(),
                 protocol: e.proto.word().into(),
-                internal_port: port,
+                internal_port: e.port,
                 external_address: external.clone().filter(|_| mapped),
-                external_port: mapped.then_some(port),
+                external_port: mapped.then_some(e.port),
                 lease_secs: e.lease.filter(|_| mapped),
                 renew_at: e.renew_at.filter(|_| mapped),
                 state: match e.state {
@@ -216,9 +228,9 @@ fn status_of(port: u16, r: &Report) -> AdminUpnp {
         })
         .collect();
     let live = |p: Proto| {
-        r.entries
-            .iter()
-            .any(|e| e.proto == p && e.state == State::Mapped)
+        r.entries.iter().any(|e| {
+            e.purpose == adm::UPNP_PURPOSE_GAME && e.proto == p && e.state == State::Mapped
+        })
     };
     AdminUpnp {
         enabled: r.enabled,
@@ -226,7 +238,10 @@ fn status_of(port: u16, r: &Report) -> AdminUpnp {
             tcp: live(Proto::Tcp),
             udp: live(Proto::Udp),
         },
-        error: mappings.iter().find_map(|m| m.reason.clone()),
+        error: mappings
+            .iter()
+            .filter(|m| m.purpose == adm::UPNP_PURPOSE_GAME)
+            .find_map(|m| m.reason.clone()),
         gateway: r.gateway.map(|ip| ip.to_string()),
         cgnat: r.external.is_some_and(u::unroutable_external),
         external_address: external,
@@ -270,24 +285,29 @@ fn note(proto: Proto, before: State, after: State, port: u16) {
     }
 }
 
-fn set(report: &Mutex<Report>, i: usize, state: State, port: u16) {
+fn set(report: &Mutex<Report>, i: usize, state: State) {
     let mut r = lock(report);
     let before = r.entries[i].state;
     r.entries[i].state = state;
     if state != State::Mapped {
         r.entries[i].renew_at = None;
     }
+    let (proto, port) = (r.entries[i].proto, r.entries[i].port);
     drop(r);
-    note([Proto::Tcp, Proto::Udp][i], before, state, port);
+    note(proto, before, state, port);
 }
 
 fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
-    let port = config.port;
+    let wanted: Vec<(Proto, u16)> = lock(report)
+        .entries
+        .iter()
+        .map(|e| (e.proto, e.port))
+        .collect();
     let mut gateway: Option<Igd> = None;
     // The gateway the mappings were made on, for the removal at the stop.
     let mut made_on: Option<Igd> = None;
     // When each mapping is (re)tried next; `None`: never (a permanent lease).
-    let mut next_try: [Option<Instant>; 2] = [Some(Instant::now()); 2];
+    let mut next_try = vec![Some(Instant::now()); wanted.len()];
     let mut first_round = true;
     while !stop.load(Ordering::SeqCst) {
         if gateway.is_none() {
@@ -298,11 +318,11 @@ fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
                 }
                 Err(f) => {
                     lock(report).gateway = None;
-                    for i in 0..2 {
-                        set(report, i, State::Failed(f.reason()), port);
+                    for i in 0..wanted.len() {
+                        set(report, i, State::Failed(f.reason()));
                     }
-                    // Both are tried as soon as a gateway answers again.
-                    next_try = [Some(Instant::now()); 2];
+                    // All are tried as soon as a gateway answers again.
+                    next_try.fill(Some(Instant::now()));
                     if first_round {
                         if config.console {
                             console(config.port, report);
@@ -319,11 +339,10 @@ fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
         let Some(g) = gateway.clone() else { continue };
         let now = Instant::now();
         let mut lost = false;
-        for i in 0..2 {
+        for (i, &(proto, port)) in wanted.iter().enumerate() {
             if next_try[i].is_none_or(|t| now < t) || stop.load(Ordering::SeqCst) {
                 continue;
             }
-            let proto = [Proto::Tcp, Proto::Udp][i];
             match u::map_exact(&g, proto, port, DESCRIPTION) {
                 Ok(lease) => {
                     made_on = Some(g.clone());
@@ -334,14 +353,14 @@ fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
                         r.entries[i].renew_at =
                             (lease > 0).then(|| unix_now() + u64::from(lease / 2));
                     }
-                    set(report, i, State::Mapped, port);
+                    set(report, i, State::Mapped);
                     // Permanent: never renewed (the router owner removes it).
                     next_try[i] =
                         (lease > 0).then(|| now + Duration::from_secs(u64::from(lease / 2)));
                 }
                 Err(f) => {
                     lost |= f == Failure::Timeout;
-                    set(report, i, State::Failed(f.reason()), port);
+                    set(report, i, State::Failed(f.reason()));
                     next_try[i] = Some(now + config.retry);
                 }
             }
@@ -358,7 +377,7 @@ fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
                     lock(report).external = None;
                     for (i, next) in next_try.iter_mut().enumerate() {
                         if lock(report).entries[i].state == State::Mapped {
-                            set(report, i, State::Failed("no_external_address"), port);
+                            set(report, i, State::Failed("no_external_address"));
                             *next = Some(now + config.retry);
                         }
                     }
@@ -387,13 +406,13 @@ fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
     }
     // A clean stop: remove what the server made (SERVER.md §7.1).
     if let Some(g) = made_on {
-        let held: Vec<Proto> = lock(report)
+        let held: Vec<(Proto, u16)> = lock(report)
             .entries
             .iter()
             .filter(|e| e.held)
-            .map(|e| e.proto)
+            .map(|e| (e.proto, e.port))
             .collect();
-        for proto in held {
+        for (proto, port) in held {
             let removed = u::unmap_exact(&g, proto, port);
             tracing::info!(protocol = proto.word(), removed, "upnp mapping removed");
         }
@@ -403,7 +422,7 @@ fn run(config: &Config, report: &Mutex<Report>, stop: &AtomicBool) {
 /// The console's one line about the router after the first attempt (SERVER.md §6 step 4).
 fn console(port: u16, report: &Mutex<Report>) {
     use std::io::Write as _;
-    let line = console_line(port, &status_of(port, &lock(report)));
+    let line = console_line(port, &status_of(&lock(report)));
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
@@ -527,6 +546,7 @@ mod tests {
     fn config(port: u16, ssdp: SocketAddr) -> Config {
         Config {
             port,
+            relay: None,
             ssdp,
             search_wait: Duration::from_millis(300),
             retry: Duration::from_secs(300),
@@ -621,6 +641,36 @@ mod tests {
         assert!(s.cgnat, "{s:?}");
         assert_eq!(s.error, None);
         u.stop();
+    }
+
+    #[test]
+    fn the_relays_port_is_mapped_beside_the_servers() {
+        let (ssdp, seen) = mock_gateway(|action, body| match action {
+            "AddPortMapping" if body.contains(">47006<") => conflict(),
+            "GetExternalIPAddress" => (
+                200,
+                "<NewExternalIPAddress>203.0.113.7</NewExternalIPAddress>".into(),
+            ),
+            _ => (200, String::new()),
+        });
+        let u = Upnp::start(Config {
+            relay: Some(47_006),
+            ..config(47_005, ssdp)
+        });
+        let s = settle(&u, |s| {
+            s.external_address.is_some() && s.mappings[2].reason.as_deref() == Some("conflict")
+        });
+        assert_eq!(
+            (s.mappings[2].purpose.as_str(), s.mappings[2].internal_port),
+            ("link", 47_006)
+        );
+        // players reach the server all the same
+        assert!(s.mapped.tcp && s.mapped.udp && s.error.is_none());
+        u.stop();
+        let removed = seen
+            .try_iter()
+            .filter(|a| a.starts_with("DeletePortMapping"));
+        assert_eq!(removed.count(), 2);
     }
 
     #[test]

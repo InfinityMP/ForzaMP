@@ -19,10 +19,13 @@ axum = { version = "=0.8.9", default-features = false, features = ["http1", "jso
 base64 = { version = "=0.22.1" }
 ed25519-dalek = { version = "=3.0.0" }
 fi-auth = { path = "../../server/crates/fi-auth" }
+fi-link = { path = "../../server/crates/fi-link" }
 fi-protocol = { path = "../../server/crates/fi-protocol" }
 fi-registry = { path = "../../server/crates/fi-registry" }
 # The engine's `fiup::official_host_tag`: the join answer's hostXuid must equal it.
 lobby-engine = { path = "../../engine" }
+hmac = { version = "=0.13.0" }
+sha2 = { version = "=0.11.1" }
 http-body-util = { version = "=0.1.5" }
 serde_json = { version = "=1.0.154" }
 tokio = { version = "=1.53.3", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

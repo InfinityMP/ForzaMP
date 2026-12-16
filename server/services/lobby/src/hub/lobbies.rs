@@ -193,7 +193,7 @@ impl Hub {
         self.lobbies.get(id).filter(|l| {
             l.host.is_none()
                 && !self.is_group(&l.id)
-                && (l.private.is_some() || rules(&l.game).public)
+                && (l.private.is_some() || (l.owner.is_none() && rules(&l.game).public))
         })
     }
 
@@ -206,9 +206,7 @@ impl Hub {
         let mut out: Vec<(usize, u32, i64, st::LobbyEntry)> = self
             .lobbies
             .values()
-            .filter(|l| {
-                l.host.is_none() && l.private.is_none() && l.game == game && !self.is_group(&l.id)
-            })
+            .filter(|l| l.public() && l.game == game && !self.is_group(&l.id))
             .map(|l| {
                 let rank = st::LOBBY_ACTIVITIES
                     .iter()
@@ -269,8 +267,8 @@ impl Hub {
         Ok(())
     }
 
-    /// `POST /seat/v1/lobbies` (§15): promotes the oldest empty open spare of the game's private
-    /// activity (409 `LOBBY_LIMIT` when the engine has none free) into a private lobby led by
+    /// `POST /seat/v1/lobbies` (§15): promotes the empty spare on the player's own PC when that
+    /// can be reached, else the server's oldest of the game's private activity (409 `LOBBY_LIMIT` when the engine has none free) into a private lobby led by
     /// `who`, and seats the leader.
     pub fn create_private(
         &mut self,
@@ -282,7 +280,7 @@ impl Hub {
         now: i64,
     ) -> Result<st::LobbyEntry, SeatCode> {
         let activity = private_activity(game).ok_or(SeatCode::PrivateNotServed)?;
-        let mut spares: Vec<(i64, String)> = self
+        let mut spares: Vec<(bool, i64, String)> = self
             .lobbies
             .values()
             .filter(|l| {
@@ -291,16 +289,19 @@ impl Hub {
                     && l.game == game
                     && l.activity == activity
                     && l.members.is_empty()
+                    && l.owner
+                        .as_ref()
+                        .is_none_or(|o| *o == who.key && self.host_reachable(l.official.as_deref()))
                     && !l.in_progress
                     && !self.is_group(&l.id)
                     && self.official_endpoint(&l.id).is_some()
             })
-            .map(|l| (l.created_ms, l.id.clone()))
+            .map(|l| (l.owner.is_none(), l.created_ms, l.id.clone()))
             .collect();
         spares.sort();
         // No empty spare: at the ceiling it is 409 `LOBBY_LIMIT`; below it the placement opens
         // the next spare within seconds (503 with `Retry-After: 5`).
-        let Some((_, id)) = spares.into_iter().next() else {
+        let Some((on_server, _, id)) = spares.into_iter().next() else {
             return Err(if self.at_lobby_limit() {
                 SeatCode::LobbyLimit
             } else {
@@ -322,7 +323,7 @@ impl Hub {
             l.seats = l.seats.min(c);
         }
         self.seat_held(&id, who, SEAT_HOLD_MS, now)?;
-        tracing::info!(lobby = %id, game, "a private lobby was created");
+        tracing::info!(lobby = %id, game, on_server, "a private lobby was created");
         self.lobbies
             .get(&id)
             .map(LobbyState::entry)

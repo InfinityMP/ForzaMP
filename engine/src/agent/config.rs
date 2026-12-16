@@ -196,6 +196,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--announce-seconds", "FI_WORLDS_ANNOUNCE_SECONDS"),
     ("--memory-limit-mb", "FI_WORLDS_MEMORY_LIMIT_MB"),
     ("--pool-spares", "FI_WORLDS_POOL_SPARES"),
+    ("--any-http", "FI_WORLDS_ANY_HTTP"),
 ];
 
 /// A world's §8 reservation: its base plus its game's seat share × `maxPlayers` (the engine's
@@ -252,8 +253,12 @@ pub fn parse(
         }
     };
 
-    let server = server_url(&value("FI_WORLDS_SERVER_URL").ok_or("FI_WORLDS_SERVER_URL")?)
-        .ok_or("FI_WORLDS_SERVER_URL")?;
+    let any_http = int("FI_WORLDS_ANY_HTTP", 0, &|n| n <= 1)? == 1;
+    let server = server_url(
+        &value("FI_WORLDS_SERVER_URL").ok_or("FI_WORLDS_SERVER_URL")?,
+        any_http,
+    )
+    .ok_or("FI_WORLDS_SERVER_URL")?;
     let vm_id = value("FI_WORLDS_VM_ID").ok_or("FI_WORLDS_VM_ID")?;
     if !crate::core::grant::vm_id(&vm_id) {
         return Err("FI_WORLDS_VM_ID");
@@ -364,9 +369,10 @@ fn list(text: &str, allowed: &[&'static str]) -> Option<Vec<&'static str>> {
 }
 
 /// `https://host[:port]` (any host), or `http://` only for a loopback or RFC 1918 IP literal or
-/// `localhost` (a development stack, WORLDS_OFFICIAL.md §2). No user info, path (but `/`), query
+/// `localhost` (a development stack, WORLDS_OFFICIAL.md §2), or to any host with `any_http` (a
+/// player's PC, on the address its launcher plays on). No user info, path (but `/`), query
 /// or fragment: the signed target is the request's own path.
-pub fn server_url(text: &str) -> Option<ServerUrl> {
+pub fn server_url(text: &str, any_http: bool) -> Option<ServerUrl> {
     let (https, rest) = match text.strip_prefix("https://") {
         Some(r) => (true, r),
         None => (false, text.strip_prefix("http://")?),
@@ -411,7 +417,7 @@ pub fn server_url(text: &str) -> Option<ServerUrl> {
     {
         return None;
     }
-    if !https {
+    if !https && !any_http {
         let local = match ip {
             Some(IpAddr::V4(v4)) => v4.is_loopback() || rfc1918(v4),
             Some(IpAddr::V6(v6)) => v6.is_loopback(),
@@ -942,10 +948,10 @@ mod tests {
             "https://[2001:db8::1]:8443",
             "https://203.0.113.7",
         ] {
-            assert!(server_url(ok).is_some(), "{ok}");
+            assert!(server_url(ok, false).is_some(), "{ok}");
         }
         assert_eq!(
-            server_url("http://192.168.0.10:8480/").unwrap(),
+            server_url("http://192.168.0.10:8480/", false).unwrap(),
             ServerUrl {
                 base: "http://192.168.0.10:8480".into(),
                 https: false
@@ -960,8 +966,10 @@ mod tests {
             "https://[::1]x",
             "https://mm.example.test#f",
         ] {
-            assert!(server_url(bad).is_none(), "{bad}");
+            assert!(server_url(bad, false).is_none(), "{bad}");
         }
+        assert!(server_url("http://example.test", true).is_some());
+        assert!(server_url("http://exa mple.test", true).is_none());
     }
 
     #[test]

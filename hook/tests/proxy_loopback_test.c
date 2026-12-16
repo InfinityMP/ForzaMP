@@ -50,6 +50,14 @@ size_t fi_launch_dev_endpoint(char *out, size_t cap) {
     if (cap) out[n] = 0;
     return n;
 }
+static char test_candidates[160];
+size_t fi_launch_dev_candidates(char *out, size_t cap) {
+    size_t n = strlen(test_candidates);
+    if (n >= cap) n = 0;
+    memcpy(out, test_candidates, n);
+    if (cap) out[n] = 0;
+    return n;
+}
 unsigned long long fi_launch_server_unix(void) { return NOW; }
 unsigned long long azimuth_account_xuid_value(void) { return PEER_XUID; }
 int fi_launch_udp_diagnostic(const unsigned char *payload, size_t size) { (void)payload; (void)size; return 1; }
@@ -59,16 +67,17 @@ const FiGameOps *fi_game_ops(void) { return &test_ops; }
 
 #include "../src/core/sha256.c"
 #include "../src/forzamp/udp_proof.c"
+#define PX_SILENT_MS 3000u
 #include "../src/forzamp/proxy.c"
 
 static unsigned char key[32];
 static unsigned char ids[48]; /* grant, lobby, host xuid, peer xuid: as the hook's context names them */
 
-static void set_context(void) {
+static void set_context_of(unsigned char grant) {
     unsigned char c[89];
     memset(c, 0, sizeof(c));
     c[0] = 1;
-    for (int i = 0; i < 16; ++i) c[1 + i] = (unsigned char)(0x10 + i), c[17 + i] = (unsigned char)(0x40 + i);
+    for (int i = 0; i < 16; ++i) c[1 + i] = (unsigned char)(grant + i), c[17 + i] = (unsigned char)(0x40 + i);
     c[40] = 7;                /* host xuid 7 (synthetic) */
     c[48] = (unsigned char)PEER_XUID;
     for (int i = 0; i < 8; ++i) c[49 + i] = (unsigned char)((NOW + 60) >> (56 - 8 * i));
@@ -77,6 +86,8 @@ static void set_context(void) {
     memcpy(ids, c + 1, 48);
     CHECK(fi_udp_context_set(c, sizeof(c)));
 }
+
+static void set_context(void) { set_context_of(0x10); }
 
 static int count_of(const char *needle) {
     int n = 0;
@@ -111,6 +122,36 @@ static unsigned short port_of(const struct sockaddr_storage *a) {
 }
 
 static int is_fiup(const char *p, int n) { return n >= 4 && !memcmp(p, "FIUP", 4); }
+
+/* The world's side of one good FIUP frame: a hello gets its challenge, a response its ack (then 1). */
+static int engine_answer(SOCKET engine, unsigned char *p, int n, const struct sockaddr_storage *from, int from_size, int i) {
+    if (p[5] == 1 && n == 104) {
+        unsigned char c[147];
+        memset(c, 0, sizeof(c));
+        memcpy(c, p, 72); /* header, ids, the hello's nonce */
+        c[5] = 2;
+        for (int k = 0; k < 16; ++k) c[72 + k] = (unsigned char)(0x5a + k + i);
+        if (from->ss_family == AF_INET) {
+            c[88] = 4;
+            memcpy(c + 89, &((const struct sockaddr_in *)from)->sin_addr, 4);
+        } else {
+            c[88] = 6;
+            memcpy(c + 89, &((const struct sockaddr_in6 *)from)->sin6_addr, 16);
+        }
+        unsigned short observed = port_of(from);
+        c[105] = (unsigned char)(observed >> 8);
+        c[106] = (unsigned char)observed;
+        for (int k = 0; k < 8; ++k) c[107 + k] = (unsigned char)((NOW + 50) >> (56 - 8 * k));
+        fi_udp_sign(c, 147, key);
+        sendto(engine, (const char *)c, 147, 0, (const struct sockaddr *)from, from_size);
+    } else if (p[5] == 3 && n == 147) {
+        p[5] = 4;
+        fi_udp_sign(p, 147, key);
+        sendto(engine, (const char *)p, 147, 0, (const struct sockaddr *)from, from_size);
+        return 1;
+    }
+    return 0;
+}
 
 /* One loopback world: the seat's udpEndpoint names the fake engine; the proxy must prove and then forward both ways. */
 static void loopback_world(int family) {
@@ -159,31 +200,7 @@ static void loopback_world(int family) {
             ++bad_mac;
             continue;
         }
-        if (p[5] == 1 && n == 104) {
-            unsigned char c[147];
-            memset(c, 0, sizeof(c));
-            memcpy(c, p, 72); /* header, ids, the hello's nonce */
-            c[5] = 2;
-            for (int k = 0; k < 16; ++k) c[72 + k] = (unsigned char)(0x5a + k + i);
-            if (from.ss_family == AF_INET) {
-                c[88] = 4;
-                memcpy(c + 89, &((struct sockaddr_in *)&from)->sin_addr, 4);
-            } else {
-                c[88] = 6;
-                memcpy(c + 89, &((struct sockaddr_in6 *)&from)->sin6_addr, 16);
-            }
-            unsigned short observed = port_of(&from);
-            c[105] = (unsigned char)(observed >> 8);
-            c[106] = (unsigned char)observed;
-            for (int k = 0; k < 8; ++k) c[107 + k] = (unsigned char)((NOW + 50) >> (56 - 8 * k));
-            fi_udp_sign(c, 147, key);
-            sendto(engine, (const char *)c, 147, 0, (struct sockaddr *)&from, from_size);
-        } else if (p[5] == 3 && n == 147) {
-            p[5] = 4;
-            fi_udp_sign(p, 147, key);
-            sendto(engine, packet, 147, 0, (struct sockaddr *)&from, from_size);
-            proved[p[6] & 1] = 1;
-        }
+        if (engine_answer(engine, p, n, &from, from_size, i)) proved[p[6] & 1] = 1;
     }
     CHECK(proved[0] && proved[1] && !bad_mac);
     CHECK(unproven_data == 0); /* no datagram of the game's before the proof */
@@ -230,6 +247,92 @@ static void loopback_world(int family) {
            family == AF_INET ? "127.0.0.1" : "[::1]");
 }
 
+/* Waits for a datagram of `size` bytes that starts with `head`; its sender in `from`. */
+static int heard(SOCKET s, const char *head, size_t head_size, int size, struct sockaddr_storage *from, int *from_size) {
+    char packet[2048];
+    for (int i = 0; i < 30; ++i) {
+        *from_size = sizeof(*from);
+        int n = recvfrom(s, packet, sizeof(packet), 0, (struct sockaddr *)from, from_size);
+        if (n == size && !memcmp(packet, head, head_size)) return 1;
+    }
+    return 0;
+}
+
+/* A lobby on a player's PC: the seat names the relay and the PC's own addresses. Each is asked, the relay's 38-byte question
+   goes back as it came (only to an address of the seat), and another seat's addresses replace the first one's. */
+static void seat_addresses(void) {
+    struct sockaddr_storage at[4], from;
+    SOCKET s[4];
+    unsigned short port[4];
+    int size, from_size;
+    for (int i = 0; i < 4; ++i) {
+        s[i] = loopback_socket(AF_INET, &at[i], &size);
+        port[i] = port_of(&at[i]);
+    }
+    snprintf(test_endpoint, sizeof(test_endpoint), "127.0.0.1:%u", port[0]);
+    snprintf(test_candidates, sizeof(test_candidates), "nonsense,127.0.0.1:%u", port[1]);
+    logged[0] = 0;
+    set_context();
+    PxAddr session, local;
+    memset(&session, 0, sizeof(session));
+    session.family = PX_AF_INET6;
+    session.address[15] = 1;
+    CHECK(azimuth_proxy_start(&session, &local) == 1);
+    CHECK(heard(s[1], "FIUP", 4, 104, &from, &from_size)); /* the PC itself */
+    CHECK(heard(s[0], "FIUP", 4, 104, &from, &from_size)); /* the relay */
+
+    char ask[38] = "FLNK\x01\x07";
+    for (int i = 6; i < 38; ++i) ask[i] = (char)i;
+    sendto(s[0], ask, 38, 0, (struct sockaddr *)&from, from_size);
+    CHECK(heard(s[0], ask, 38, 38, &from, &from_size));
+    sendto(s[2], ask, 38, 0, (struct sockaddr *)&from, from_size); /* not an address of the seat */
+    CHECK(!heard(s[2], "", 0, 38, &from, &from_size));
+
+    snprintf(test_endpoint, sizeof(test_endpoint), "127.0.0.1:%u", port[3]);
+    test_candidates[0] = 0;
+    set_context_of(0x60);
+    CHECK(heard(s[3], "FIUP", 4, 104, &from, &from_size));
+    azimuth_proxy_stop();
+    fi_udp_context_clear();
+    for (int i = 0; i < 4; ++i) closesocket(s[i]);
+    puts("proxy_loopback_test: every address of the seat asked, the relay's question sent back, a new seat's addresses taken");
+}
+
+/* The path that was proven goes silent (the PC that runs the lobby got another address): the relay is tried again. */
+static void dead_path(void) {
+    struct sockaddr_storage at[2], from;
+    int size, from_size;
+    SOCKET relay = loopback_socket(AF_INET, &at[0], &size), pc = loopback_socket(AF_INET, &at[1], &size);
+    snprintf(test_endpoint, sizeof(test_endpoint), "127.0.0.1:%u", port_of(&at[0]));
+    snprintf(test_candidates, sizeof(test_candidates), "127.0.0.1:%u", port_of(&at[1]));
+    logged[0] = 0;
+    set_context();
+    PxAddr session, local;
+    memset(&session, 0, sizeof(session));
+    session.family = PX_AF_INET6;
+    session.address[15] = 1;
+    CHECK(azimuth_proxy_start(&session, &local) == 1);
+    unsigned char p[2048];
+    for (int i = 0; i < 40 && !count_of("route selected"); ++i) {
+        from_size = sizeof(from);
+        int n = recvfrom(pc, (char *)p, sizeof(p), 0, (struct sockaddr *)&from, &from_size);
+        if (n > 0) engine_answer(pc, p, n, &from, from_size, i);
+    }
+    CHECK(count_of("route selected") == 1);
+    Sleep(100);
+    while (recvfrom(relay, (char *)p, sizeof(p), 0, 0, 0) > 0) {}
+    from_size = sizeof(from);
+    CHECK(recvfrom(relay, (char *)p, sizeof(p), 0, (struct sockaddr *)&from, &from_size) <= 0); /* one path while it lives */
+    int again = 0;
+    for (int i = 0; i < 3 && !again; ++i) again = heard(relay, "FIUP", 4, 104, &from, &from_size);
+    CHECK(again);
+    azimuth_proxy_stop();
+    fi_udp_context_clear();
+    closesocket(relay);
+    closesocket(pc);
+    puts("proxy_loopback_test: a silent path is left and every address tried again");
+}
+
 /* Outside the seat route (no FI_DEV/4.0 seat), the OD-253 own-engine path is unchanged. */
 static void own_engine_path(void) {
     PxAddr world, local;
@@ -258,6 +361,8 @@ int main(void) {
     own_engine_path();
     loopback_world(AF_INET);
     loopback_world(AF_INET6);
+    seat_addresses();
+    dead_path();
     if (failures) {
         printf("proxy_loopback_test: %d FAILED\n", failures);
         return 1;

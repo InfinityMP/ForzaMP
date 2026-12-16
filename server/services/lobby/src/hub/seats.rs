@@ -337,6 +337,11 @@ impl Hub {
             .is_some_and(|s| s.seated)
     }
 
+    /// Whether `id` is `key`'s session.
+    pub(super) fn is_session_of(&self, key: &str, id: &str) -> bool {
+        self.seats.by_name.get(key).is_some_and(|x| x == id)
+    }
+
     /// `PUT /seat/v1/sessions/{id}/activity` after the session was heard (§10.6): stores `mode`
     /// unless it is the stored one or the previous change is under [`ACTIVITY_MIN_MS`] old.
     pub fn report_mode(&mut self, id: &str, mode: &str, now: i64) -> ModeReport {
@@ -426,6 +431,9 @@ impl Hub {
     pub fn lobby_counts(&self) -> std::collections::BTreeMap<String, u32> {
         let mut out = std::collections::BTreeMap::new();
         for l in self.lobbies.values() {
+            if l.owner.is_some() && l.private.is_none() {
+                continue;
+            }
             *out.entry(format!("{}-{}", l.game, l.kind())).or_insert(0) += 1;
         }
         out

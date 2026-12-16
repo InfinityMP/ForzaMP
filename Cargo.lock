@@ -619,6 +619,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fi-link"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "sha2 0.11.1",
+ "socket2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "fi-lobby"
 version = "0.1.0"
 dependencies = [
@@ -628,6 +640,7 @@ dependencies = [
  "fi-auth",
  "fi-domain",
  "fi-identity",
+ "fi-link",
  "fi-protocol",
  "fi-registry",
  "fi-runtime",
@@ -651,14 +664,17 @@ dependencies = [
  "base64 0.22.1",
  "ed25519-dalek 3.0.0",
  "fi-auth",
+ "fi-link",
  "fi-lobby",
  "fi-protocol",
  "fi-registry",
  "fi-test-identity",
+ "hmac 0.13.0",
  "http-body-util",
  "identity-token",
  "lobby-engine",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
  "tower",
  "tracing",
@@ -678,6 +694,7 @@ dependencies = [
  "fi-gamedata-build",
  "fi-gamedb",
  "fi-identity",
+ "fi-link",
  "fi-lobby",
  "fi-peerdata",
  "fi-protocol",
@@ -732,13 +749,16 @@ dependencies = [
  "fi-store",
  "fi-test-identity",
  "fi-xtsw",
+ "hmac 0.13.0",
  "http-body-util",
  "rusqlite",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tower",
  "tracing",
+ "ureq",
  "uuid",
 ]
 

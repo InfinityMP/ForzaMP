@@ -26,6 +26,8 @@ pub struct AgentRef<'a> {
     pub max_lobbies: Option<u32>,
     /// The engine's public endpoint, which every official lobby of the VM announces.
     pub endpoint: std::net::SocketAddr,
+    /// The player whose PC it is, if it is one.
+    pub owner: Option<&'a str>,
 }
 
 /// What `PUT /vm/v1/agent/lobbies/{id}` asks.
@@ -70,7 +72,7 @@ pub struct OfficialState {
     groups: HashSet<String>,
     /// Game-mode sessions by name.
     sessions: HashMap<String, GroupSession>,
-    /// The agent's `maxWorlds` ceiling as its last `PUT` named it (`None`: unknown, or no limit).
+    /// The server's own agent's `maxWorlds` ceiling as its last `PUT` named it (`None`: unknown, or no limit).
     max_lobbies: Option<u32>,
 }
 
@@ -153,10 +155,15 @@ impl Hub {
                 return Err(LobbyRefusal::MaxWorlds);
             }
             self.official_upsert(id, agent.vm_id, &s.game, &s.activity, s.seats, now);
+            if let Some(l) = self.lobbies.get_mut(id) {
+                l.owner = agent.owner.map(str::to_owned);
+            }
             true
         };
         self.official.announced.insert(id.to_owned(), now);
-        self.official.max_lobbies = agent.max_lobbies;
+        if agent.owner.is_none() {
+            self.official.max_lobbies = agent.max_lobbies;
+        }
         self.official
             .endpoints
             .insert(id.to_owned(), agent.endpoint);
@@ -348,7 +355,7 @@ impl Hub {
         self.official.endpoints.get(id).copied()
     }
 
-    fn agent_forget(&mut self, id: &str) {
+    pub(super) fn agent_forget(&mut self, id: &str) {
         self.official.announced.remove(id);
         self.official.endpoints.remove(id);
         self.official.groups.remove(id);
@@ -385,12 +392,13 @@ impl Hub {
 }
 
 impl Hub {
-    /// Whether the engine runs as many lobbies as its agent may open (`max_lobbies`, both kinds;
+    /// Whether the server's engine runs as many lobbies as its agent may open (`max_lobbies`, both kinds;
     /// SEAT_API.md v1.5 §14). Unknown before the agent's first `PUT`.
     pub(super) fn at_lobby_limit(&self) -> bool {
-        self.official
-            .max_lobbies
-            .is_some_and(|max| self.official.announced.len() >= max as usize)
+        self.official.max_lobbies.is_some_and(|max| {
+            let players = self.lobbies.values().filter(|l| l.owner.is_some()).count();
+            self.official.announced.len() >= max as usize + players
+        })
     }
 }
 

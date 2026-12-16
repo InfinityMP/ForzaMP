@@ -98,9 +98,20 @@ pub fn norm_ip(ip: IpAddr) -> IpAddr {
 /// The key every per-IP limit counts under: an IPv4 address (IPv4-mapped IPv6 unmapped) as it
 /// is, an IPv6 address as its /64 (one subscriber's prefix: rotating addresses inside it share
 /// one budget). A relay leg's virtual peer keeps its whole address (its low bytes are its
-/// grant's, never one subscriber's).
+/// grant's, never one subscriber's). So does a loopback source, with its port (as a discard-only
+/// address, RFC 6666): behind a private lobby's edge every player is a port of this PC.
 pub fn ip_key(endpoint: SocketAddr) -> IpAddr {
     match norm_ip(endpoint.ip()) {
+        ip if ip.is_loopback() => IpAddr::V6(std::net::Ipv6Addr::new(
+            0x100,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            endpoint.port(),
+        )),
         IpAddr::V6(v6) if !crate::core::legs::is_virtual(endpoint) => {
             let mut o = v6.octets();
             o[8..].fill(0);

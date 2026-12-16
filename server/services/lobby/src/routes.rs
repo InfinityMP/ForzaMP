@@ -9,6 +9,7 @@
 
 pub mod agent;
 mod freeroam;
+pub mod hosting;
 pub mod identity;
 mod lobbies;
 pub mod manage;
@@ -77,10 +78,12 @@ pub struct ClientHash(pub String);
 pub(crate) struct Reached {
     pub(crate) default_port: u16,
     pub(crate) local: Option<SocketAddr>,
+    /// The player's address (a seat's route to a lobby on a player's PC).
+    pub(crate) client: RoutingAddress,
 }
 
-/// The observed address, read only by the three routes that keep a UDP routing hint (create,
-/// heartbeat, `seat/network`; REGISTRY_API.md §1's one exception). Never logged; `Debug` redacts.
+/// The observed address, read only where a UDP route is made (create, heartbeat,
+/// `seat/network`, a hosting PC's offer and a seat's addresses). Never logged; `Debug` redacts.
 #[derive(Clone, Copy)]
 pub(crate) struct RoutingAddress(pub(crate) IpAddr);
 
@@ -429,6 +432,7 @@ pub fn router(app: App) -> Router {
             get(seat::session_poll).delete(seat::session_end),
         )
         .route(seat_routes::SESSION_ACTIVITY, put(seat::session_activity))
+        .route(seat_routes::SESSION_HOST, put(hosting::host))
         .route(seat_routes::SESSION_IDENTITY, put(seat::session_identity))
         .route(vm::EVENTS, get(events))
         .route(vm::LOBBIES, post(lobby_create))
@@ -535,6 +539,7 @@ async fn client_address(State(app): State<App>, mut request: Request, next: Next
     request.extensions_mut().insert(Reached {
         default_port: if https { 443 } else { 80 },
         local,
+        client: RoutingAddress(ip),
     });
     app.tick();
     next.run(request).await

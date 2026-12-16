@@ -852,7 +852,8 @@ impl Engine {
             // loopback, a player's FIUP binding), the old seat is that game's dead socket and is
             // taken over at once; otherwise the reference's quiet rule (TakeoverQuietMs) holds
             let rebind = self.policy.has_authorize()
-                && crate::net::ip_key(old_endpoint) == crate::net::ip_key(endpoint);
+                && (crate::net::ip_key(old_endpoint) == crate::net::ip_key(endpoint)
+                    || old_endpoint.ip().is_loopback() && endpoint.ip().is_loopback());
             if !rebind && self.now - last_seen < self.settings.relay.takeover_quiet_ms as i64 {
                 self.drop_peer(serial, Why::StillActive(old_index));
                 return;

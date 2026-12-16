@@ -364,6 +364,7 @@ pub(crate) fn resolve(
         capacity,
         public_endpoint,
         udp_port: port,
+        relay_port: crate::settings::relay_port(toml.int("relay_port"))?,
         games: Vec::new(),
         features: vec!["queue".into()],
         bind,
@@ -396,11 +397,15 @@ fn load_keys(folder: &Folder) -> Result<Keys, String> {
 /// The Ed25519 public key of `keys/<name>` (standard base64 of the 32-byte seed): the agent's
 /// (`agent.key`) and the server's recognition key (`host.key`, SERVER.md §3.1).
 pub fn public_key(folder: &Folder, name: &str) -> Result<[u8; 32], String> {
-    let text = std::fs::read_to_string(folder.key(name))
-        .map_err(|_| format!("keys/{name} cannot be read"))?;
+    key_public(&folder.key(name)).map_err(|e| format!("keys/{name} {e}"))
+}
+
+/// The Ed25519 public key of a seed file.
+pub(crate) fn key_public(file: &std::path::Path) -> Result<[u8; 32], String> {
+    let text = std::fs::read_to_string(file).map_err(|_| "cannot be read")?;
     let seed: [u8; 32] = fi_auth::b64::std_decode(text.trim())
         .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| format!("keys/{name} is malformed"))?;
+        .ok_or("is malformed")?;
     Ok(ed25519_dalek::SigningKey::from_bytes(&seed)
         .verifying_key()
         .to_bytes())
@@ -442,6 +447,15 @@ async fn serve(
             );
         }
     }
+    // The relay is an extra: without its port private lobbies run on this server.
+    let relay_socket = resolved.lobby.relay_port.and_then(|p| {
+        std::net::UdpSocket::bind(SocketAddr::new(bind.ip(), p))
+            .inspect_err(|_| say(&format!("The relay is off: UDP port {p} is busy.")))
+            .ok()
+    });
+    if relay_socket.is_none() {
+        resolved.lobby.relay_port = None;
+    }
     let lan = lan_address(bind.ip());
     // The engine's endpoint the free-roam documents name (M1: the LAN address, or
     // `public_address`; players reach the server at the same address, SERVER.md §8a "M1").
@@ -467,6 +481,7 @@ async fn serve(
         name: resolved.lobby.name.clone(),
         max_lobbies: resolved.max_lobbies,
         region: None,
+        owner: None,
     }];
     if folder.privacy().is_file() {
         match fi_lobby::seat::privacy::Policy::from_file(&folder.privacy()) {
@@ -517,6 +532,18 @@ async fn serve(
     .spawn();
     // Whether the players here may still play, says the Identity Provider.
     let watching = tokio::spawn(lobby.clone().watch_players());
+    let stop_relay = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relay = relay_socket.zip(lobby.relay()).and_then(|(socket, relay)| {
+        let stop = stop_relay.clone();
+        std::thread::Builder::new()
+            .name("relay".into())
+            .spawn(move || {
+                fi_link::relay::serve(&socket, relay, &|| {
+                    stop.load(std::sync::atomic::Ordering::Relaxed)
+                });
+            })
+            .ok()
+    });
     // The engine child (M1: the agent role).
     let stop_engine = Arc::new(tokio::sync::Notify::new());
     let exe = std::env::current_exe().unwrap_or_else(|_| "forzamp-server".into());
@@ -527,6 +554,9 @@ async fn serve(
     let engine_args = crate::engine::EngineArgs {
         exe,
         server_url: format!("http://127.0.0.1:{port}"),
+        vm_id: crate::engine::VM_ID.into(),
+        any_http: false,
+        announce_seconds: None,
         key_file: folder.key("agent.key"),
         bind: SocketAddr::new(bind.ip(), port).to_string(),
         control: folder.engine_socket(),
@@ -572,7 +602,10 @@ async fn serve(
         ));
     }
     let upnp = if resolved.upnp {
-        crate::upnp::Upnp::start(crate::upnp::Config::new(port))
+        crate::upnp::Upnp::start(crate::upnp::Config {
+            relay: lobby.settings().relay_port,
+            ..crate::upnp::Config::new(port)
+        })
     } else {
         crate::upnp::Upnp::off(port)
     };
@@ -715,6 +748,10 @@ async fn serve(
     stop_engine.notify_one();
     if let Some(e) = engine {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(8), e).await;
+    }
+    stop_relay.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(r) = relay {
+        let _ = tokio::task::spawn_blocking(move || r.join()).await;
     }
     discovery.set(false);
     // The mappings the server made are removed within the drain (SERVER.md §7.1, §8).

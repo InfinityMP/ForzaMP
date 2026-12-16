@@ -105,6 +105,8 @@ pub struct Settings {
     pub public_endpoint: Option<String>,
     /// The engine's UDP port (`status.udpPort`, SERVER.md §2).
     pub udp_port: u16,
+    /// The relay's UDP port; `None`: private lobbies run on this server only.
+    pub relay_port: Option<u16>,
     /// The games served (`status.games`, SERVER.md §4.2).
     pub games: Vec<String>,
     /// `status.features`.
@@ -133,6 +135,7 @@ impl Default for Settings {
             capacity: fi_protocol::seat::CAPACITY_DEFAULT,
             public_endpoint: None,
             udp_port: 8140,
+            relay_port: None,
             games: vec!["fh2".into()],
             features: vec!["queue".into()],
             host_key: None,
@@ -405,6 +408,20 @@ pub fn game_base(
         }
     }
     format!("{scheme}://127.0.0.1:{}", settings.bind.port())
+}
+
+impl Settings {
+    /// Whether the address given out is one of the internet: a name or a public IP.
+    pub fn open_to_internet(&self) -> bool {
+        let Some(at) = self.public_endpoint.as_deref() else {
+            return false;
+        };
+        let host = host_endpoint(at, 1).unwrap_or_else(|| at.to_owned());
+        let host = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h);
+        host.trim_matches(['[', ']'])
+            .parse()
+            .map_or(true, |ip| !is_private_source(ip))
+    }
 }
 
 /// Whether `ip` is a loopback, private (RFC 1918, RFC 4193), link-local or CGNAT (100.64/10)

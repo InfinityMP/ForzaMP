@@ -24,6 +24,7 @@ fi-auth = { path = "../../crates/fi-auth" }
 fi-domain = { path = "../../crates/fi-domain" }
 # Accounts at an Identity Provider: token checks, friends, who may still play.
 fi-identity = { path = "../../crates/fi-identity" }
+fi-link = { path = "../../crates/fi-link" }
 fi-protocol = { path = "../../crates/fi-protocol" }
 fi-registry = { path = "../../crates/fi-registry" }
 fi-runtime = { path = "../../crates/fi-runtime" }

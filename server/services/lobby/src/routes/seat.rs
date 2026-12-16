@@ -7,7 +7,7 @@
 use super::identity::Visit;
 use super::{App, ClientHash, Me, bearer};
 use crate::error::SeatError;
-use crate::hub::EndReason;
+use crate::hub::{EndReason, PlayerRoute};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -476,6 +476,13 @@ pub(super) fn lobby_seat(
     activity: &str,
     f: crate::hub::SeatFacts,
 ) -> st::LobbySeat {
+    let settings = app.settings();
+    let route = app.hub().player_route(lobby_id, &f.name, origin.client);
+    let (udp_endpoint, udp_candidates) = match (route, settings.relay_port) {
+        (Some(PlayerRoute::Own(port)), _) => (format!("127.0.0.1:{port}"), Vec::new()),
+        (Some(PlayerRoute::Via(at)), Some(port)) => (origin.relay(settings, port), at),
+        _ => (origin.udp(settings), Vec::new()),
+    };
     st::LobbySeat {
         lobby_id: lobby_id.to_owned(),
         game: f.game,
@@ -484,11 +491,8 @@ pub(super) fn lobby_seat(
         state: f.state.into(),
         grant_id: f.grant_id,
         udp_key: f.udp_key,
-        udp_endpoint: crate::config::udp_endpoint(
-            app.settings(),
-            origin.host.as_deref(),
-            origin.local,
-        ),
+        udp_endpoint,
+        udp_candidates,
         host_xuid: f.host_xuid,
         expires_at: f.expires_ms.map(|ms| ms.div_euclid(1000)),
         game_session: f
@@ -739,9 +743,22 @@ pub(super) struct Origin {
     host: Option<String>,
     local: Option<std::net::SocketAddr>,
     https: bool,
+    client: std::net::IpAddr,
 }
 
 impl Origin {
+    /// The server's UDP endpoint as the player reached it.
+    fn udp(&self, settings: &crate::config::Settings) -> String {
+        crate::config::udp_endpoint(settings, self.host.as_deref(), self.local)
+    }
+
+    /// The relay, on the same host.
+    pub(super) fn relay(&self, settings: &crate::config::Settings, port: u16) -> String {
+        let at = self.udp(settings);
+        let host = at.rsplit_once(':').map_or(at.as_str(), |(h, _)| h);
+        format!("{host}:{port}")
+    }
+
     pub(super) fn of(headers: &HeaderMap, reached: &super::Reached) -> Self {
         Self {
             host: headers
@@ -750,6 +767,7 @@ impl Origin {
                 .map(str::to_owned),
             local: reached.local,
             https: reached.default_port == 443,
+            client: reached.client.0,
         }
     }
 }
@@ -789,7 +807,7 @@ fn session_view(
             origin.local,
             origin.https,
         ),
-        udp_endpoint: crate::config::udp_endpoint(settings, origin.host.as_deref(), origin.local),
+        udp_endpoint: origin.udp(settings),
         xuid: ids.map(|g| g.xuid.to_string()).unwrap_or_default(),
         profile_id: ids.map(|g| g.profile_id.clone()).unwrap_or_default(),
         server_time: fi_protocol::instant::format_unix_ms(app.now()).unwrap_or_default(),
@@ -863,7 +881,7 @@ pub(super) async fn session_create(
 
 /// The heartbeat's and end's session: the id's shape and the key first (SEAT review I2), then
 /// the stored row, then the header's game.
-fn session_of(
+pub(super) fn session_of(
     app: &App,
     headers: &HeaderMap,
     id: &str,

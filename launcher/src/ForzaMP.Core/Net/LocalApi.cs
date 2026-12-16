@@ -398,7 +398,7 @@ internal sealed class LocalApi(ILocalApiHost host, TimeProvider clock) : IDispos
                 lobbySeat = host.LobbySeat is { } l ? new
                 {
                     lobbyId = l.LobbyId, game = l.Game, kind = l.Kind == LobbyKind.Private ? "private" : "open", activity = l.Activity, state = l.State,
-                    grantId = l.GrantId, udpKey = l.UdpKey, udpEndpoint = l.UdpEndpoint, hostXuid = l.HostXuid, expiresAt = l.ExpiresAt,
+                    grantId = l.GrantId, udpKey = l.UdpKey, udpEndpoint = l.UdpEndpoint, udpCandidates = l.UdpCandidates, hostXuid = l.HostXuid, expiresAt = l.ExpiresAt,
                     // CR-S174: the game's own session of a lobby made in the game (FM5's GameSessionReady moves an invitee into it)
                     gameSession = l.GameSession is { } g ? new { scid = g.Scid, templateName = g.TemplateName, name = g.Name } : null,
                 } : null,

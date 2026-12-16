@@ -27,8 +27,15 @@ use tokio::sync::Notify;
 pub struct EngineArgs {
     /// This executable.
     pub exe: PathBuf,
-    /// The server's loopback base URL (`http://127.0.0.1:<port>`).
+    /// The server's base URL (its own agent: `http://127.0.0.1:<port>`).
     pub server_url: String,
+    /// What the agent signs as.
+    pub vm_id: String,
+    /// The server may be plain HTTP at any address (a player's PC uses the address its launcher
+    /// plays on).
+    pub any_http: bool,
+    /// Between one lobby's announces; `None`: the agent's default.
+    pub announce_seconds: Option<u32>,
     /// `keys/agent.key`.
     pub key_file: PathBuf,
     /// The UDP bind (`<bind>:<port>`).
@@ -90,7 +97,7 @@ impl EngineArgs {
             "engine".to_owned(),
             "agent".to_owned(),
             format!("--server-url={}", self.server_url),
-            format!("--vm-id={VM_ID}"),
+            format!("--vm-id={}", self.vm_id),
             format!("--key-file={}", self.key_file.display()),
             format!("--bind={}", self.bind),
         ];
@@ -105,6 +112,12 @@ impl EngineArgs {
             "--pool-spares=0".to_owned(),
             format!("--max-worlds={}", self.max_worlds),
         ]);
+        if self.any_http {
+            v.push("--any-http=1".to_owned());
+        }
+        if let Some(s) = self.announce_seconds {
+            v.push(format!("--announce-seconds={s}"));
+        }
         if let Some(c) = &self.catalog {
             v.push(format!("--catalog={}", c.display()));
         }
@@ -236,6 +249,9 @@ mod tests {
         let args = EngineArgs {
             exe,
             server_url: "http://127.0.0.1:1".into(),
+            vm_id: VM_ID.into(),
+            any_http: false,
+            announce_seconds: None,
             key_file: dir.join("agent.key"),
             bind: "127.0.0.1:1".into(),
             control: dir.join("engine.sock"),

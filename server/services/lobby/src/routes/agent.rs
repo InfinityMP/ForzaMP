@@ -48,6 +48,23 @@ pub struct AgentHost {
     pub max_lobbies: Option<u32>,
     /// The region it serves.
     pub region: Option<String>,
+    /// The player whose PC it is (`None`: a host the operator named).
+    pub owner: Option<AgentOwner>,
+}
+
+/// The player a hosting PC belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentOwner {
+    /// The name key.
+    pub name: String,
+    /// The game of the player's session: the only one it runs.
+    pub game: String,
+}
+
+impl AgentOwner {
+    fn runs(&self, game: &str, activity: &str) -> bool {
+        self.game == game && crate::hub::private_activity(game) == Some(activity)
+    }
 }
 
 impl AgentHost {
@@ -56,6 +73,7 @@ impl AgentHost {
             vm_id: &self.vm_id,
             max_lobbies: self.max_lobbies,
             endpoint: self.endpoint,
+            owner: self.owner.as_ref().map(|o| o.name.as_str()),
         }
     }
 }
@@ -125,6 +143,7 @@ pub fn parse_agents(text: &str) -> Result<Vec<AgentHost>, crate::config::ConfigE
             name: name.to_owned(),
             max_lobbies: Some(e.max_worlds),
             region: e.region,
+            owner: None,
         });
     }
     Ok(out)
@@ -212,14 +231,26 @@ async fn agent(app: &App, request: Request) -> Result<Call, ApiError> {
         .map(|p| p.as_str())
         .unwrap_or(parts.uri.path());
     let now = app.now() / 1000;
-    match verify_agent(
-        &app.0.settings.agents,
-        header,
-        parts.method.as_str(),
-        target,
-        &body,
-        now,
-    ) {
+    // a player's PC, registered under the player's game session (hub/hosting.rs)
+    let player = match header.and_then(|h| h.split(' ').nth(1)) {
+        Some(vm) if vm.starts_with("p-") => {
+            let s = app.settings();
+            let ip = s.agents.first().map_or(s.bind.ip(), |a| a.endpoint.ip());
+            let relay = SocketAddr::new(ip, s.relay_port.unwrap_or(s.udp_port));
+            app.hub().player_agent(vm, relay)
+        }
+        _ => None,
+    };
+    let hosts = player
+        .as_ref()
+        .map_or(app.0.settings.agents.as_slice(), std::slice::from_ref);
+    match verify_agent(hosts, header, parts.method.as_str(), target, &body, now) {
+        // signed calls only: nobody else can use up a PC's share
+        Some(host)
+            if host.owner.is_some() && !app.hub().player_agent_called(&host.vm_id, app.now()) =>
+        {
+            Err(ApiError::rate_limited(1))
+        }
         Some(host) => Ok(Call {
             host: host.clone(),
             body,
@@ -266,6 +297,7 @@ pub(super) async fn hello(State(app): State<App>, request: Request) -> Result<Re
                 let list: Vec<String> = OFFICIAL_ACTIVITY_KINDS
                     .iter()
                     .filter(|a| rules.official_activity(a))
+                    .filter(|a| call.host.owner.as_ref().is_none_or(|o| o.runs(g, a)))
                     .map(|a| (*a).to_owned())
                     .collect();
                 (!list.is_empty()).then(|| (g.clone(), list))
@@ -306,6 +338,14 @@ pub(super) async fn open(
     let rules = fi_domain::GameRules::of(&s.game);
     let activity = s.activity.unwrap_or_else(|| "freeroam".into());
     if !OFFICIAL_ACTIVITY_KINDS.contains(&activity.as_str()) || !rules.official_activity(&activity)
+    {
+        return Err(ApiError::invalid("activity"));
+    }
+    if call
+        .host
+        .owner
+        .as_ref()
+        .is_some_and(|o| !o.runs(&s.game, &activity))
     {
         return Err(ApiError::invalid("activity"));
     }

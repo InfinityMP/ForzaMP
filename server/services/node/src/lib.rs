@@ -37,6 +37,7 @@ pub mod host;
 pub mod lan;
 pub mod logs;
 pub mod manage;
+pub mod private_host;
 pub mod settings;
 pub mod tasks;
 pub mod upnp;

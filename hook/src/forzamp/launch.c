@@ -195,6 +195,7 @@ int fi_launch_protocol(void) {
 /* M1 DEV (OD-254) and 4.0: the start's game id (X-Fi-Game) and its lobby seat's udpEndpoint (the M1 DEV block below). */
 static char launch_dev_game[16];
 static char launch_dev_endpoint_text[80];
+static char launch_dev_candidates_text[512];
 static SRWLOCK launch_dev_lock = SRWLOCK_INIT;
 int fi_launch_dev(void) {
     return fi_cfg()->launch_dev != 0;
@@ -1265,7 +1266,20 @@ static void launch_dev_seat_apply(const char *text, size_t n) {
                     ? 1
                     : 3;
     }
+    const char *others = 0;
+    size_t others_size = 0;
+    if (state == 1 && (!json_text(text, n, "udpCandidates", &others, &others_size) ||
+                       others_size >= sizeof(launch_dev_candidates_text))) {
+        others_size = 0;
+    }
     if (state == 1) {
+        /* the addresses before the context: the proxy reads them again when it sees a new context */
+        AcquireSRWLockExclusive(&launch_dev_lock);
+        memory_copy(launch_dev_endpoint_text, endpoint, endpoint_size);
+        launch_dev_endpoint_text[endpoint_size] = 0;
+        memory_copy(launch_dev_candidates_text, others, others_size);
+        launch_dev_candidates_text[others_size] = 0;
+        ReleaseSRWLockExclusive(&launch_dev_lock);
         context[0] = 1;
         launch_dev_be64(context + 33, host_xuid);
         launch_dev_be64(context + 41, peer_xuid);
@@ -1274,11 +1288,9 @@ static void launch_dev_seat_apply(const char *text, size_t n) {
     }
     fi_udp_zero(context, sizeof(context));
     AcquireSRWLockExclusive(&launch_dev_lock);
-    if (state == 1) {
-        memory_copy(launch_dev_endpoint_text, endpoint, endpoint_size);
-        launch_dev_endpoint_text[endpoint_size] = 0;
-    } else {
+    if (state != 1) {
         launch_dev_endpoint_text[0] = 0;
+        launch_dev_candidates_text[0] = 0;
     }
     /* H8: the lobby the seat is in (a lobby intent for it while the game is connected there is "already") */
     if (state == 1 && lobby_size < sizeof(launch_v4_seat_lobby)) {
@@ -1332,6 +1344,19 @@ size_t fi_launch_dev_endpoint(char *out, size_t cap) {
     ReleaseSRWLockShared(&launch_dev_lock);
     if (cap) out[n] = 0;
     if (!n && fi_launch_v4()) InterlockedExchange64(&launch_v4_hurry_until, (LONG64)(GetTickCount64() + 6000u));
+    return n;
+}
+
+size_t fi_launch_dev_candidates(char *out, size_t cap) {
+    size_t n = 0;
+    AcquireSRWLockShared(&launch_dev_lock);
+    if (fi_launch_dev() && fi_launch_live()) {
+        n = text_length(launch_dev_candidates_text);
+        if (n >= cap) n = 0;
+        memory_copy(out, launch_dev_candidates_text, n);
+    }
+    ReleaseSRWLockShared(&launch_dev_lock);
+    if (cap) out[n] = 0;
     return n;
 }
 
@@ -1922,6 +1947,7 @@ static void launch_dev_session(void) {
     }
     AcquireSRWLockExclusive(&launch_dev_lock);
     launch_dev_endpoint_text[0] = 0;
+    launch_dev_candidates_text[0] = 0;
     ReleaseSRWLockExclusive(&launch_dev_lock);
     fi_udp_context_clear();
     launch_log(fi_launch_v4() ? "4.0: online ended; the launcher's seat is no longer asked."
