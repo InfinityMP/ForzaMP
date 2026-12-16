@@ -844,6 +844,100 @@ async fn a_seatless_car_meet_or_road_trip_ticket_is_placed_in_a_lobby_of_that_ac
     assert_eq!(placed[0]["data"]["lobbyId"], roadtrip);
 }
 
+/// The status answer of ticket `id` on `hopper`.
+async fn read_ticket(t: &T, token: &str, ip: &str, hopper: &str, id: &str) -> Value {
+    let a = fwd(
+        t,
+        token,
+        ip,
+        Method::GET,
+        "momatch",
+        &format!("/serviceconfigs/{SCID}/hoppers/{hopper}/tickets/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.body);
+    a.body
+}
+
+#[tokio::test]
+async fn players_in_free_roam_move_to_one_road_trip_lobby_when_their_tickets_are_taken() {
+    let t = agent_t();
+    let roadtrip = "7f1c1d0e-0000-4000-8000-0000000000c3";
+    open_official(&t, OFFICIAL).await;
+    let players = [
+        (t.player("Rider", 1).await, "198.51.100.9"),
+        (t.player("Driver", 2).await, "198.51.100.10"),
+    ];
+    let lobby_of = async |p: &str| t.get("/vm/v1/seat", p).await.1["seat"]["lobbyId"].clone();
+    for (p, ip) in &players {
+        assert_eq!(
+            ticket(&t, p, ip, &format!("fr-{ip}")).await.status,
+            StatusCode::OK
+        );
+        assert_eq!(lobby_of(p).await, OFFICIAL);
+    }
+    // No Road Trip lobby: refused, and the free roam seat stays.
+    let (p, ip) = &players[0];
+    let a = hopper_ticket(&t, p, ip, "rt0", "RoadTrip_qos").await;
+    assert_eq!(a.status, StatusCode::SERVICE_UNAVAILABLE, "{}", a.body);
+    assert_eq!(lobby_of(p).await, OFFICIAL);
+
+    open_official_as(&t, roadtrip, "roadtrip").await;
+    for (p, ip) in &players {
+        let a = hopper_ticket(&t, p, ip, &format!("rt-{ip}"), "RoadTrip_qos").await;
+        assert_eq!(a.status, StatusCode::OK, "{}", a.body);
+        // The game still plays in free roam until it reads the found ticket.
+        assert_eq!(lobby_of(p).await, OFFICIAL);
+        let id = a.body["ticketId"].as_str().unwrap();
+        for _ in 0..2 {
+            let d = read_ticket(&t, p, ip, "RoadTrip_qos", id).await;
+            assert_eq!(d["ticketStatus"], "found");
+            assert_eq!(lobby_of(p).await, roadtrip);
+        }
+        assert_eq!(t.events_of(p, "official_placed").await.len(), 2);
+    }
+    // And back: a free roam ticket leaves the Road Trip lobby the same way.
+    let (p, ip) = &players[0];
+    let a = ticket(&t, p, ip, "fr2").await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.body);
+    let id = a.body["ticketId"].as_str().unwrap();
+    read_ticket(&t, p, ip, "FreeRoam_qos", id).await;
+    assert_eq!(lobby_of(p).await, OFFICIAL);
+}
+
+#[tokio::test]
+async fn a_found_ticket_searches_again_when_its_lobby_filled_up() {
+    let t = agent_t();
+    let roadtrip = "7f1c1d0e-0000-4000-8000-0000000000c3";
+    open_official(&t, OFFICIAL).await;
+    open_official_as(&t, roadtrip, "roadtrip").await;
+    let ip = "198.51.100.9";
+    let p = t.player("Rider", 1).await;
+    assert_eq!(ticket(&t, &p, ip, "fr").await.status, StatusCode::OK);
+    let a = hopper_ticket(&t, &p, ip, "rt", "RoadTrip_qos").await;
+    let id = a.body["ticketId"].as_str().unwrap();
+    // The last seats go to others between the ticket and the game's read of it.
+    for n in 0..8 {
+        let q = t.player(&format!("Other{n}"), 10 + n).await;
+        let a = hopper_ticket(
+            &t,
+            &q,
+            &format!("198.51.100.{}", 20 + n),
+            &format!("rt{n}"),
+            "RoadTrip_qos",
+        )
+        .await;
+        assert_eq!(a.status, StatusCode::OK, "{}", a.body);
+    }
+    let d = read_ticket(&t, &p, ip, "RoadTrip_qos", id).await;
+    assert_eq!(d["ticketStatus"], "searching");
+    assert_eq!(
+        t.get("/vm/v1/seat", &p).await.1["seat"]["lobbyId"],
+        OFFICIAL
+    );
+}
+
 #[tokio::test]
 async fn each_name_keeps_sixteen_live_sessions_and_they_lapse_after_30_minutes() {
     let t = T::new();

@@ -63,8 +63,13 @@ pub trait World {
     fn current(&mut self) -> Option<Route>;
     /// A ticket's world: the current one (its reservation gets its arrival), else the §7.1
     /// placement into an open official lobby of `activity` (`freeroam`, `carmeet` or `roadtrip`);
-    /// a refusal (the `lobby.request` bucket) is the caller's.
+    /// a refusal (the `lobby.request` bucket) is the caller's. A seat in an open lobby of another
+    /// activity stays for now: the route is the lobby [`World::take_ticket`] would move it to.
     fn for_ticket(&mut self, activity: &str) -> Result<Option<Route>, ApiError>;
+    /// The game reads its found ticket and leaves its old world next: a seat in an open lobby of
+    /// another activity moves to one of `activity`. `false`: none has a free seat now, the seat
+    /// stays.
+    fn take_ticket(&mut self, activity: &str) -> Result<bool, ApiError>;
     /// The lobby new rows belong to.
     fn lobby(&self) -> Option<String>;
     /// The game's own private session create (SEAT_API.md §15.7, CR-S174): the caller leads a new
@@ -839,7 +844,13 @@ fn smartmatch(
                 .ok()
                 .and_then(|id| store.ticket_details(&caller.game, &id.to_string(), &owner, now));
             Ok(match details {
-                Some(d) => json_answer(200, d, 1),
+                Some(mut d) => {
+                    if !world.take_ticket(activity_of(hopper))? {
+                        // The game asks again in a few seconds.
+                        d["ticketStatus"] = json!("searching");
+                    }
+                    json_answer(200, d, 1)
+                }
                 None => missing(),
             })
         }
@@ -850,6 +861,18 @@ fn smartmatch(
             Ok(Answer::NoContent)
         }
         _ => Err(not_served(req.host, None)),
+    }
+}
+
+/// The activity a hopper's players meet in: a car meet's, a Road Trip's, else free roam (also any
+/// hopper of a game whose lobby is the world).
+fn activity_of(hopper: &str) -> &'static str {
+    if hopper.eq_ignore_ascii_case(CARMEET_HOPPER) {
+        "carmeet"
+    } else if hopper.eq_ignore_ascii_case(ROADTRIP_HOPPER) {
+        "roadtrip"
+    } else {
+        "freeroam"
     }
 }
 
@@ -867,8 +890,8 @@ fn create(
 ) -> Result<Answer, ApiError> {
     let car_meet = hopper.eq_ignore_ascii_case(CARMEET_HOPPER);
     let road_trip = hopper.eq_ignore_ascii_case(ROADTRIP_HOPPER);
-    // Car meets and Road Trips meet in the caller's current world, or a seatless caller is placed
-    // into an official lobby of that activity (the 3.x auto-join on a car meet).
+    // Car meets and Road Trips meet in the caller's world when it runs them, else in an official
+    // lobby of that activity (the 3.x auto-join on a car meet).
     let in_world = car_meet || road_trip || p.any_hopper;
     if !hopper.eq_ignore_ascii_case(FREEROAM_HOPPER) && !in_world {
         return Err(not_served(req.host, Some(("hopper", hopper))));
@@ -917,17 +940,9 @@ fn create(
     if !store.is_live_of(&ticket_key, &owner, now) {
         return Ok(missing());
     }
-    // Every ticket is the caller's world, or the §7.1 placement when it holds no seat: a car meet
-    // into an official car meet lobby, a Road Trip into a Road Trip lobby, a free roam ticket (and
-    // any hopper of a game whose lobby is the world) into a free roam lobby.
-    let activity = if car_meet {
-        "carmeet"
-    } else if road_trip {
-        "roadtrip"
-    } else {
-        "freeroam"
-    };
-    let route = world.for_ticket(activity)?;
+    // Every ticket is the caller's world when that world runs the hopper's activity, else an
+    // official lobby of that activity.
+    let route = world.for_ticket(activity_of(hopper))?;
     let Some(route) = route else {
         return Err(ApiError::unavailable());
     };

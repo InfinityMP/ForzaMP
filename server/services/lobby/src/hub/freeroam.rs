@@ -50,9 +50,10 @@ impl HubWorld<'_> {
         })
     }
 
-    fn place(&mut self, activity: &str) -> Result<Option<Route>, ApiError> {
+    /// The oldest open official lobby of `activity` with a free seat for the caller.
+    fn open_lobby(&self, activity: &str) -> Option<String> {
         if !super::lobbies::rules(self.game).public {
-            return Ok(None);
+            return None;
         }
         let mut open: Vec<(i64, String)> = self
             .hub
@@ -70,7 +71,29 @@ impl HubWorld<'_> {
             .map(|l| (l.created_ms, l.id.clone()))
             .collect();
         open.sort();
-        let Some((_, id)) = open.into_iter().next() else {
+        open.into_iter().next().map(|(_, id)| id)
+    }
+
+    /// The caller's seat is in an open lobby whose engine runs another activity than `activity`
+    /// and would refuse the game's connection. Private and hosted lobbies run every activity; a
+    /// group lobby's reserved seat still waits for its own session.
+    fn misplaced(&self, activity: &str) -> bool {
+        self.hub
+            .seat_of
+            .get(&self.who.key)
+            .and_then(|id| self.hub.lobbies.get(id))
+            .is_some_and(|l| {
+                l.public()
+                    && l.activity != activity
+                    && !(self.hub.is_group(&l.id)
+                        && l.members
+                            .iter()
+                            .any(|m| m.who.key == self.who.key && m.role == Role::Reserved))
+            })
+    }
+
+    fn place(&mut self, activity: &str) -> Result<Option<Route>, ApiError> {
+        let Some(id) = self.open_lobby(activity) else {
             return Ok(None);
         };
         if let Err(wait) = self.hub.buckets.lobby_request.take(&self.who.key, self.now) {
@@ -105,6 +128,12 @@ impl World for HubWorld<'_> {
     }
 
     fn for_ticket(&mut self, activity: &str) -> Result<Option<Route>, ApiError> {
+        if self.misplaced(activity) {
+            // Still playing in its old world: the seat moves once the game takes the ticket.
+            return Ok(self
+                .open_lobby(activity)
+                .and_then(|id| self.seat_route(&id, Via::Placed)));
+        }
         if let Some(route) = self.current() {
             if route.via == Via::Seat
                 && let Some(l) = self.hub.lobbies.get_mut(&route.lobby_id)
@@ -123,6 +152,13 @@ impl World for HubWorld<'_> {
             return Ok(None);
         }
         self.place(activity)
+    }
+
+    fn take_ticket(&mut self, activity: &str) -> Result<bool, ApiError> {
+        if !self.misplaced(activity) {
+            return Ok(true);
+        }
+        Ok(self.place(activity)?.is_some())
     }
 
     fn lobby(&self) -> Option<String> {
