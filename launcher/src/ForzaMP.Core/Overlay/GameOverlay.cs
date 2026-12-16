@@ -584,8 +584,8 @@ public sealed class GameOverlay
                 });
             }
         }
-        var note = !signedIn ? Strings.RegisterToAddFriends
-            : friends.Note ?? (!friends.Loaded ? Strings.LoadingFriends : Strings.FriendsAreOnServer);
+        var note = !signedIn ? Strings.SignInToAddFriends
+            : friends.Note ?? (!friends.Loaded ? Strings.LoadingFriends : Strings.FriendsAreYours);
         var tone = !signedIn ? "muted" : friends.Note is not null ? friends.NoteIsError ? "bad" : "good" : "muted";
         var empty = signedIn && friends.Loaded && friends.Friends.Count == 0 && friends.Incoming.Count == 0 && friends.Outgoing.Count == 0 && invites.Requests.Count == 0
             && invites.Pinned(now).Count == 0;
@@ -630,8 +630,8 @@ public sealed class GameOverlay
         };
     }
 
-    /// <summary>Registered and 18+ confirmed: a report may be sent (Settings › Online › Report Abuse's own rule).</summary>
-    private static bool ReportAllowed(ILauncher l) => l.Settings.AdultConsent && l.Profile.SignedIn;
+    /// <summary>Signed in and 18+ confirmed: a report may be sent (Settings › Online › Report Abuse's own rule).</summary>
+    private static bool ReportAllowed(ILauncher l) => l is { OnlineEnabled: true, Profile: { SignedIn: true, Consent: true } };
 
     /// <summary>
     /// The gamercard column's Report (the lobby player pane's row, Settings › Report Abuse's reasons): null off a server. Enabled
@@ -917,11 +917,11 @@ public sealed class GameOverlay
                 var name = Arg("name");
                 if (!l.OnlineEnabled || !l.Profile.SignedIn)
                 {
-                    return Refused(Strings.RegisterToAddFriends);
+                    return Refused(Strings.SignInToAddFriends);
                 }
                 if (!Gamertag.Known(name))
                 {
-                    return Refused(Strings.NameRule);
+                    return Refused(Strings.GamertagRule);
                 }
                 return await RunAsync("addFriend", () => l.AddFriendAsync(name), cancel).ConfigureAwait(false);
             }
@@ -1024,7 +1024,7 @@ public sealed class GameOverlay
                 {
                     return Refused(T("settings.report.gate"));
                 }
-                if (!Gamertag.Known(name) || string.Equals(name, l.Settings.Name, StringComparison.OrdinalIgnoreCase))
+                if (!Gamertag.Known(name) || string.Equals(name, l.Profile.Name, StringComparison.OrdinalIgnoreCase))
                 {
                     return Invalid("name: another player's gamertag");
                 }

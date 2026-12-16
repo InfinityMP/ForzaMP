@@ -53,7 +53,7 @@ public sealed partial class DesignLauncher
             }
             lock (_gate)
             {
-                var me = Settings.Name;
+                var me = Profile.Name;
                 var roster = _lobbyKind == DemoLobby.Official ? LobbyRoster
                     : _lobbyKind == DemoLobby.PrivateLeader ? PrivateRoster
                     : ["Juniper", .. PrivateRoster];

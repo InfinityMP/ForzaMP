@@ -108,7 +108,7 @@ public sealed partial class SetupViewModel
         {
             return;
         }
-        Address = ProfileForm.HostOf(baseUrl);
+        Address = Links.HostOf(baseUrl);
         _pickedAddress = baseUrl;
         await ProbeAsync().ConfigureAwait(true);
         if (_probe is { Ok: true } && _step == SetupStep.Server)

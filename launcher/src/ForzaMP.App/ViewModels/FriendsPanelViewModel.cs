@@ -312,7 +312,7 @@ public sealed class FriendsPanelViewModel : LayerViewModel
     /// <summary>The locked state's button: Settings › Online (the panel closes).</summary>
     public ICommand ConfigureOnlineCommand { get; }
 
-    /// <summary>A valid gamertag and its PIN: without them there is no friends list.</summary>
+    /// <summary>An account that works: without it there is no friends list.</summary>
     public bool SignedIn => !Locked && Launcher.Profile.SignedIn;
 
     /// <summary>"5 of 8 online"; nothing before the list is there.</summary>
@@ -412,7 +412,7 @@ public sealed class FriendsPanelViewModel : LayerViewModel
         }
         if (!ValidName(entry))
         {
-            _localNote = CoreStrings.NameRule;
+            _localNote = CoreStrings.GamertagRule;
             Raise(nameof(NoteText));
             Raise(nameof(NoteTone));
             return;
@@ -431,9 +431,9 @@ public sealed class FriendsPanelViewModel : LayerViewModel
     }
 
     /// <summary>Exactly one message line, as in the Rust launcher: not signed in, the last outcome, loading, or what friends are.</summary>
-    public string NoteText => !SignedIn ? CoreStrings.RegisterToAddFriends
+    public string NoteText => !SignedIn ? CoreStrings.SignInToAddFriends
         : _localNote ?? Friends.Note
-        ?? (!Friends.Loaded ? CoreStrings.LoadingFriends : CoreStrings.FriendsAreOnServer);
+        ?? (!Friends.Loaded ? CoreStrings.LoadingFriends : CoreStrings.FriendsAreYours);
 
     /// <summary>bad / good / muted.</summary>
     public string NoteTone => !SignedIn ? "muted"

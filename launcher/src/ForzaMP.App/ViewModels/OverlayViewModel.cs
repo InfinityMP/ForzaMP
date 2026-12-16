@@ -315,7 +315,7 @@ public sealed partial class OverlayViewModel : PageViewModel
         }
     }
 
-    private string Host => ProfileForm.HostOf(Launcher.Settings.Server);
+    private string Host => Links.HostOf(Launcher.Settings.Server);
 
     private static string Count(int n) => n.ToString(CultureInfo.CurrentCulture);
 

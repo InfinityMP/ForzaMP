@@ -27,9 +27,9 @@ public sealed class ReportViewModel : PageViewModel
         WithdrawCommand = RelayCommand.Async(() => Launcher.WithdrawReportAsync(), () => !Launcher.Report.Busy);
     }
 
-    /// <summary>Registered and 18+ confirmed: the server may be asked. (Settings' row leads here only then.)</summary>
+    /// <summary>Signed in and 18+ confirmed: the server may be asked. (Settings' row leads here only then.)</summary>
     public static bool Allowed(ILauncher launcher) =>
-        (launcher ?? throw new ArgumentNullException(nameof(launcher))).Settings.AdultConsent && launcher.Profile.SignedIn;
+        (launcher ?? throw new ArgumentNullException(nameof(launcher))) is { OnlineEnabled: true, Profile: { SignedIn: true, Consent: true } };
 
     private ReportView Report => Launcher.Report;
 
@@ -39,7 +39,7 @@ public sealed class ReportViewModel : PageViewModel
     public string Checking => Report.Busy || Report.Loaded is null ? CoreStrings.ReportChecking : CoreStrings.ReportCantCheck;
 
     /// <summary>The server the report goes to ("play.example.net").</summary>
-    public string Server => ProfileForm.HostOf(Launcher.Settings.Server);
+    public string Server => Links.HostOf(Launcher.Settings.Server);
 
     private string ReasonLabel(string code) => Report.Reasons.FirstOrDefault(r => r.Code == code)?.Label ?? code;
 
@@ -89,7 +89,7 @@ public sealed class ReportViewModel : PageViewModel
     public static int DetailsMax => CoreStrings.ReportDetailsMax;
 
     public bool CanSend => !Report.Busy && ForzaMP.Core.Gamertag.Known(_name)
-        && !string.Equals(_name, Launcher.Settings.Name, StringComparison.OrdinalIgnoreCase);
+        && !string.Equals(_name, Launcher.Profile.Name, StringComparison.OrdinalIgnoreCase);
 
     public string Note => Report.Note ?? "";
 

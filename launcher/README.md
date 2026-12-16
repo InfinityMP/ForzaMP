@@ -1,7 +1,7 @@
 # ForzaMP
 
-A controller-first, game-agnostic launcher for community online play: pick a server, register a
-gamertag with a 6-digit PIN, add friends, and play. Anyone can host a server;
+A controller-first, game-agnostic launcher for community online play: sign in with
+Discord (one Infinity account for every game of the network), pick a server, add friends, and play. Anyone can host a server;
 public servers list themselves and the launcher shows the closest first.
 
 Every game-specific part (finding the game, its version gates, how it starts, its own settings, the
@@ -30,10 +30,10 @@ dotnet build ForzaMP.Launcher.sln
 
 ## Portable
 
-ForzaMP keeps everything beside `forzamp.exe`, as MKWMP does: `client.toml` (settings, profile,
-consent), `logs\`, `cache\`, `downloads\`, a runtime it installs, and the update staging. Nothing
-goes to `%APPDATA%`/`%LOCALAPPDATA%`; copy the folder and the launcher comes along. The only writes
-elsewhere are ones the player asks for: "start with Windows" (the HKCU Run key) and a bug report
+ForzaMP keeps everything beside `forzamp.exe`, as MKWMP does: `client.toml` (settings), `logs\`, `cache\`, `downloads\`, a runtime it installs, and the update staging. Copy
+the folder and the launcher comes along. The player's account is the one thing kept elsewhere: encrypted in
+`%APPDATA%\Infinity`, where the other Infinity games find it too. The only other writes
+outside the folder are ones the player asks for: "start with Windows" (the HKCU Run key) and a bug report
 saved to the Desktop. Under Wine/Proton, the DLL overrides a game needs go into that prefix's registry.
 
 ## Layout

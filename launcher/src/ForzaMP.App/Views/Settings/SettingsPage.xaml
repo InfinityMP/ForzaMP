@@ -46,43 +46,48 @@
       <c:SmoothScrollViewer Grid.Column="2" Padding="62,0,60,60" EdgePadding="90" input:FocusNav.IsGroup="True" input:FocusNav.IsColumn="True">
         <Grid>
 
-          <!-- ═════════ Profile: the name on this device ═════════ -->
+          <!-- ═════════ Profile: the Infinity account, one gamertag for every game of the network ═════════ -->
           <StackPanel Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=profile'}">
-            <Border Style="{StaticResource Card}" Margin="0,38,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="Auto" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <c:Avatar DisplayName="{Binding LocalNameShown}" Width="116" Height="116" />
-                <StackPanel Grid.Column="1" Margin="28,0,0,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding LocalNameShown}" Style="{StaticResource Text.Title}" />
-                  <TextBlock Text="{Binding LocalNameNote}" Style="{StaticResource Text.Caption}" />
-                </StackPanel>
-              </Grid>
-            </Border>
-            <c:SectionHeader Text="{Binding S[settings.profile.local]}" />
-            <Border Style="{StaticResource Field}" Visibility="{Binding CanEditLocalName, Converter={StaticResource Conv.Visible}}">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="Auto" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding S[settings.profile.local_label]}" Style="{StaticResource FieldLabel}" />
-                <Grid Grid.Column="1">
-                  <TextBox x:Name="LocalNameBox" Text="{Binding LocalName, UpdateSourceTrigger=PropertyChanged}" MaxLength="15"
-                           input:TextEntry.Placeholder="{Binding S[setup.name.hint]}"
-                           input:TextEntry.Title="{Binding S[settings.profile.local_label]}" input:TextEntry.Charset="Gamertag" />
+            <StackPanel DataContext="{Binding Profile}">
+              <Border Style="{StaticResource Card}" Margin="0,38,0,0">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <c:Avatar DisplayName="{Binding Name}" Width="116" Height="116" />
+                  <StackPanel Grid.Column="1" Margin="28,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" Style="{StaticResource Text.Title}" />
+                    <TextBlock Text="{Binding Note}">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding NoteIsError}" Value="True">
+                              <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </StackPanel>
                 </Grid>
-              </Grid>
-            </Border>
-            <TextBlock Text="{Binding S[settings.profile.local_caption]}" Style="{StaticResource Note}" />
+              </Border>
+              <c:SectionHeader Text="{Binding S[settings.profile.account]}" />
+              <c:SettingsRow Label="{Binding SignInLabel}" Kind="Chevron" Icon="{StaticResource Icon.User}"
+                             Command="{Binding SignInCommand}" Caption="{Binding SignInCaption}"
+                             Visibility="{Binding ShowSignIn, Converter={StaticResource Conv.Visible}}" />
+              <c:SettingsRow Label="{Binding S[settings.profile.sign_out]}" Icon="{StaticResource Icon.SignalOff}"
+                             Command="{Binding SignOutCommand}" Caption="{Binding S[settings.profile.sign_out_caption]}"
+                             Visibility="{Binding HasAccount, Converter={StaticResource Conv.Visible}}" />
+              <c:SettingsRow Label="{Binding S[settings.profile.delete]}" Icon="{StaticResource Icon.Trash}" IsDestructive="True"
+                             Command="{Binding DeleteCommand}" Caption="{Binding S[settings.profile.delete_caption]}"
+                             Visibility="{Binding SignedIn, Converter={StaticResource Conv.Visible}}" />
+            </StackPanel>
             <c:SettingsRow Label="{Binding S[settings.online]}" Kind="Chevron" Icon="{StaticResource Icon.Globe}" Margin="0,18,0,0"
                            Command="{Binding OnlineCommand}" Caption="{Binding S[settings.profile.online_caption]}" />
             <TextBlock Text="{Binding BusyNote}" Style="{StaticResource Note}" Visibility="{Binding BusyNote, Converter={StaticResource Conv.Visible}}" />
           </StackPanel>
-
-          <!-- ═════════ Online: the server, the profile on it, privacy (Views/Settings/OnlinePane.xaml) ═════════ -->
+          <!-- ═════════ Online: the server, privacy (Views/Settings/OnlinePane.xaml) ═════════ -->
           <settings:OnlinePane Visibility="{Binding CategoryKey, Converter={StaticResource Conv.Visible}, ConverterParameter='=online'}" />
 
           <!-- ═════════ Servers: the servers this player manages, hosting from this PC (Views/Settings/ServersPane.xaml) ═════════ -->

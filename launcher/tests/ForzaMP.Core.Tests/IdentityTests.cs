@@ -25,12 +25,12 @@ public sealed class AccountStoreTests : IDisposable
 
     private AccountStore Store => new(_folder);
 
-    private string Text() => Encoding.Latin1.GetString(PinVault.Crypt(File.ReadAllBytes(Store.FilePath), protect: false, Entropy)!);
+    private string Text() => Encoding.Latin1.GetString(Vault.Crypt(File.ReadAllBytes(Store.FilePath), protect: false, Entropy)!);
 
     private void Write(string text)
     {
         Directory.CreateDirectory(_folder);
-        File.WriteAllBytes(Store.FilePath, PinVault.Crypt(Encoding.Latin1.GetBytes(text), protect: true, Entropy)!);
+        File.WriteAllBytes(Store.FilePath, Vault.Crypt(Encoding.Latin1.GetBytes(text), protect: true, Entropy)!);
     }
 
     [Fact]
@@ -156,6 +156,10 @@ public sealed class AccountStoreTests : IDisposable
     public void What_signs_in(string secret, bool ok) => Assert.Equal(ok, InfinityAccount.ValidSecret(secret));
 
     [Fact]
+    public void A_log_never_holds_what_signs_in() =>
+        Assert.Equal("key=<device key> {\"identityToken\":\"nplnid1.<redacted>\"} for Luz-9.", SessionLog.Redact($"key={Key}. {{\"identityToken\":\"nplnid1.eyJh_-x.c2ln\"}} for Luz-9."));
+
+    [Fact]
     public void A_secret_is_never_in_a_text() =>
         Assert.DoesNotContain(Key, $"{new InfinityAccount("Luz", Key)} {new SignInStep.Done("Luz", Key)} {new IdentityToken(Key, default)}", StringComparison.Ordinal);
 }
@@ -274,7 +278,7 @@ public sealed class DiscordSignInTests
         var script = new Script(("/tokens", HttpStatusCode.OK, "{\"token\":\"nplnid1.a.b\",\"name\":\"Luz\",\"aud\":\"https://play.example\",\"expiresAt\":1800000600}"));
         var token = await new IdentityApi(new HttpClient(script), "https://id.example", "test").TokenAsync("t", "https://play.example", CancellationToken.None);
         Assert.Equal("nplnid1.a.b", token.Value);
-        Assert.Equal(1800000600, token.ExpiresAt.ToUnixTimeSeconds());
+        Assert.Equal(TimeSpan.FromMinutes(6), token.RenewAfter); // it does not say how long it lives
         Assert.Equal("{\"aud\":\"https://play.example\"}", Assert.Single(script.Sent));
     }
 }

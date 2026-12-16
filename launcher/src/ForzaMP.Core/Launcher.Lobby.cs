@@ -27,10 +27,9 @@ public sealed partial class Launcher
     /// The roster is wanted: signed in with the consent, a game session holds a seat (the roster is of a game), and the overlay
     /// is up (the launcher stands by for a game as its overlay, or the overlay is open) or a game this launcher started runs.
     /// </summary>
-    private ((string Server, string Name, string Pin, string Game) Who, SeatApi Api, bool Wanted)? LobbyWanted()
+    private ((Player Who, string Game) Who, SeatApi Api, bool Wanted)? LobbyWanted()
     {
-        var s = Settings;
-        if (Ident(s) is not { } id || !s.AdultConsent || SeatedApi() is not { } api)
+        if (Consenting() is not { } id || SeatedApi() is not { } api)
         {
             return null;
         }
@@ -39,7 +38,7 @@ public sealed partial class Launcher
         {
             game = _sessionState == SessionState.Running && _gameRunning;
         }
-        return ((id.Server, id.Name, id.Pin, api.Game!), api, game || _local.Instance.ParentPid != 0 || _local.Overlay.IsOpen);
+        return ((id, api.Game!), api, game || _local.Instance.ParentPid != 0 || _local.Overlay.IsOpen);
     }
 
     private void SetLobby(LobbyView view) => Mutate(() => _lobby = view);
@@ -52,7 +51,7 @@ public sealed partial class Launcher
     /// </summary>
     private async Task LobbyLoopAsync(CancellationToken life)
     {
-        ((string Server, string Name, string Pin, string Game) Who, long Cursor)? cursor = null;
+        ((Player Who, string Game) Who, long Cursor)? cursor = null;
         while (!life.IsCancellationRequested)
         {
             try
@@ -108,10 +107,7 @@ public sealed partial class Launcher
                 }
                 if (error.Kind == ApiError.SignedOut)
                 {
-                    lock (_gate)
-                    {
-                        _presence = null;
-                    }
+                    _presence.Forget();
                     cursor = null;
                     continue;
                 }
@@ -166,7 +162,7 @@ public sealed partial class Launcher
 
     /// <summary>The roster poll, cut short (<see cref="OperationCanceledException"/>) when it is no longer wanted or the profile changed.</summary>
     private async Task<(long Cursor, LobbyView View, LobbySeat? Seat)> LobbyOrStopAsync(SeatApi api, string token, long? since,
-        (string Server, string Name, string Pin, string Game) id, CancellationToken life)
+        (Player Who, string Game) id, CancellationToken life)
     {
         using var either = CancellationTokenSource.CreateLinkedTokenSource(life);
         var call = api.RosterAsync(token, since, either.Token);

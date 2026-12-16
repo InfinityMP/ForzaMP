@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-or-later; see LICENSE.
 using System.Globalization;
+using ForzaMP.Core.Identity;
 
 namespace ForzaMP.Core.Net;
 
@@ -24,11 +25,12 @@ internal sealed record SeatSnapshot(SeatPhase Phase, int Position, string? Messa
 /// The launcher's game session (SEAT_API.md §10): the one place that creates it, heartbeats it and, in
 /// <see cref="SeatMode.Online"/>, lets it go once the game stops asking for it. Seated is the server's <c>state</c>, read
 /// again on every heartbeat (a seat can be lost and come back). The key lives here only, never on disk: a launcher that
-/// starts again takes the session over with the PIN. A server restart (a new <c>bootId</c>) keeps the session, whose key
+/// starts again takes the session over. A server restart (a new <c>bootId</c>) keeps the session, whose key
 /// outlives it; <paramref name="restarted"/> lets the launcher sign its presence in again. The game reaches it through the
 /// local API (<see cref="WantAsync"/>); <see cref="TickAsync"/> is called about once a second by the PLAY loop.
 /// </summary>
-internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, string pin, Action<string> note, TimeProvider clock, TimeSpan? busyRetry = null,
+/// <param name="identity">The player's token for this server; true: a new one, whatever is in hand.</param>
+internal sealed class SeatSession(SeatApi api, SeatMode mode, Func<bool, CancellationToken, Task<IdentityToken>> identity, Action<string> note, TimeProvider clock, TimeSpan? busyRetry = null,
     Action? restarted = null) : IDisposable
 {
     /// <summary>The game stops asking (left Online Play, quit): the seat goes after this.</summary>
@@ -47,7 +49,10 @@ internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, strin
     private long _nextPoll = clock.GetTimestamp();
     private long? _lastWant;
 
-    /// <summary>Only refusals the player must fix (wrong PIN, banned, the key gone for good) stick for the session; a busy create is retried.</summary>
+    /// <summary>When the server wants a newer token of the player: before the last one ends, and at once after it restarted.</summary>
+    private long _identityDue;
+
+    /// <summary>Only refusals the player must fix (no consent, banned, the key gone for good) stick for the session; a busy create is retried.</summary>
     private string? _refused;
 
     /// <summary>Why there is no seat for now, retried (busy, the game refused, the seat lapsed).</summary>
@@ -198,7 +203,18 @@ internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, strin
     {
         try
         {
-            var v = await api.CreateSessionAsync(name, pin, cancel).ConfigureAwait(false);
+            var token = await identity(false, cancel).ConfigureAwait(false);
+            GameSession v;
+            try
+            {
+                v = await api.CreateSessionAsync(token.Value, cancel).ConfigureAwait(false);
+            }
+            catch (ApiException e) when (e.Code == "TOKEN_INVALID")
+            {
+                token = await identity(true, cancel).ConfigureAwait(false);
+                v = await api.CreateSessionAsync(token.Value, cancel).ConfigureAwait(false);
+            }
+            _identityDue = clock.GetTimestamp() + Ticks(token.RenewAfter);
             _session = (v.SessionId, v.SessionKey ?? "", v.BootId);
             ForgetMode(); // a new session holds no mode
             PollAsSaid(v);
@@ -268,6 +284,7 @@ internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, strin
             {
                 await HeartbeatAsync(cancel).ConfigureAwait(false);
             }
+            await RenewIdentityAsync(cancel).ConfigureAwait(false);
             if (_view is not { Seated: true })
             {
                 ForgetMode(); // a lapsed or queued seat: the server cleared the mode; reported again once seated
@@ -281,6 +298,26 @@ internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, strin
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>Under the gate: gives the server a newer token when it is time. A failure is tried again; whether the player may stay is the server's to say.</summary>
+    private async Task RenewIdentityAsync(CancellationToken cancel)
+    {
+        if (_session is not { } s || clock.GetTimestamp() < _identityDue)
+        {
+            return;
+        }
+        _identityDue = clock.GetTimestamp() + Ticks(TimeSpan.FromSeconds(30));
+        try
+        {
+            var token = await identity(true, cancel).ConfigureAwait(false);
+            await api.IdentityAsync(s.Sid, s.Key, token.Value, cancel).ConfigureAwait(false);
+            _identityDue = clock.GetTimestamp() + Ticks(token.RenewAfter);
+        }
+        catch (ApiException e)
+        {
+            note($"the server did not get a new sign-in of the player ({e.Message}); retrying");
         }
     }
 
@@ -303,6 +340,7 @@ internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, strin
                 note("the server restarted; the seat is kept, signing in again");
                 _session = (sid, key, v.BootId);
                 ForgetMode(); // the restart cleared it
+                _identityDue = clock.GetTimestamp();
                 restarted?.Invoke();
             }
             PollAsSaid(v);
@@ -316,7 +354,7 @@ internal sealed class SeatSession(SeatApi api, SeatMode mode, string name, strin
         }
         catch (ApiException e) when (e.Kind == ApiError.Gone)
         {
-            // Gone for good: taken over on another PC with the PIN, kicked, banned, 24 h unused. Taking it back by
+            // Gone for good: taken over on another PC, kicked, banned, 24 h unused. Taking it back by
             // itself would only take it from that other PC again; PLAY again does it, when the player wants.
             note("the game session ended on the server (taken over elsewhere, or ended by its host)");
             _session = null;

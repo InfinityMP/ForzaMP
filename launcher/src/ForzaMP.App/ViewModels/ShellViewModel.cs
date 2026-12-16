@@ -94,7 +94,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The player, then up to five friends who are playing or online. Without a server (locked
-    /// online): only the player, from the local name, with no request count.
+    /// online): only the player, with no request count.
     /// </summary>
     public IReadOnlyList<TopAvatar> TopAvatars
     {
@@ -104,9 +104,9 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             var profile = Launcher.Profile;
             if (!OnlineEnabled)
             {
-                if (Launcher.Settings.Name.Trim() is { Length: > 0 } local)
+                if (profile.SignedIn)
                 {
-                    list.Add(new TopAvatar(local, AvatarPresence.None, "", true));
+                    list.Add(new TopAvatar(profile.Name, AvatarPresence.None, "", true));
                 }
             }
             else

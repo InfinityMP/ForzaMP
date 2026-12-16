@@ -21,6 +21,9 @@ public interface ILauncher : IAsyncDisposable
     LauncherSettings Settings { get; }
     ServerView Server { get; }
     ProfileView Profile { get; }
+
+    /// <summary>A sign-in with Discord (or linking it) under way, or how the last one failed.</summary>
+    Identity.SignInView SignIn { get; }
     SessionView Session { get; }
     FriendsView Friends { get; }
     GameView Game { get; }
@@ -41,7 +44,7 @@ public interface ILauncher : IAsyncDisposable
     /// <summary>
     /// Online features are on: a server address is set (Settings › Online). Off by default on a
     /// fresh install: the launcher is then a shell for the game (PLAY starts it offline, no seat,
-    /// no server contacted), and friends, seats, reports and the server profile stay
+    /// no server contacted), and friends, seats and reports stay
     /// locked behind "Configure online".
     /// </summary>
     bool OnlineEnabled => !string.IsNullOrWhiteSpace(Settings.Server);
@@ -51,16 +54,12 @@ public interface ILauncher : IAsyncDisposable
     /// Asks a server who it is (its public status), without saving anything: what "Connect" shows
     /// before the address becomes <see cref="LauncherSettings.Server"/> through
     /// <see cref="SaveSettingsAsync"/>. Never throws: the answer says unreachable, not a ForzaMP
-    /// server. (The consent comes later: after signing in on the server, which keeps it.)
+    /// server.
     /// </summary>
     Task<ServerProbe> ProbeServerAsync(string address);
 
-    /// <summary>
-    /// The servers this launcher has a profile on (name + PIN kept per server, so that switching
-    /// or disconnecting never loses one), the most recently used last. Saving a server that is
-    /// listed here with the current name brings its PIN back.
-    /// </summary>
-    IReadOnlyList<SavedServer> SavedServers { get; }
+    /// <summary>The server in use, or the one left last; "" when there never was one.</summary>
+    string LastServer { get; }
 
     /// <summary>
     /// "Servers on your network" (SERVER.md §11): asks the local network once (a FIDQ broadcast on every IPv4 interface) and
@@ -82,19 +81,14 @@ public interface ILauncher : IAsyncDisposable
     Task SaveSettingsAsync(LauncherSettings settings);
 
     /// <summary>
-    /// Gives or withdraws the consent (18+, the privacy policy). It belongs to the profile on the
-    /// server: asked for after signing in, stored there (with the version of the policy shown by
-    /// <see cref="GetPrivacyPolicyAsync"/>) and mirrored in <see cref="LauncherSettings.AdultConsent"/>,
-    /// which a sign-in brings back on another device. A server that should have stored it and
-    /// could not leaves it unchanged (<see cref="ProfileView.Message"/> says why). A server older
-    /// than server-side consent: kept here only, as before.
+    /// Gives or withdraws the consent (18+, the privacy policy as <see cref="GetPrivacyPolicyAsync"/> showed it). It belongs
+    /// to the Infinity account and holds in every game of the network; <see cref="ProfileView.Consent"/> follows once it is
+    /// stored, and <see cref="ProfileView.Message"/> says why it was not.
     /// </summary>
-    Task SetConsentAsync(bool adult);
+    Task SetConsentAsync(bool accepted);
 
     /// <summary>
-    /// The privacy policy of the server in use, as Markdown to show inside the launcher (never in a
-    /// browser): the server's own (<c>GET /privacy</c>), else the project's short text with its link.
-    /// Never throws.
+    /// The privacy policy of the Infinity network, as Markdown to show inside the launcher (never in a browser). Never throws.
     /// </summary>
     Task<PrivacyPolicy> GetPrivacyPolicyAsync();
 
@@ -114,10 +108,25 @@ public interface ILauncher : IAsyncDisposable
     /// </summary>
     Task<bool> CloseGameAsync();
 
-    // Profile
-    Task RegisterAsync(string name);
-    Task UsePinAsync(string name, string pin);
-    Task DeleteProfileAsync();
+    // The Infinity account: one gamertag for every game of the network
+
+    /// <summary>Signs in with Discord in the browser; <see cref="SignIn"/> follows it. One at a time.</summary>
+    void BeginSignIn();
+
+    /// <summary>Links Discord to the account in use, which has none yet.</summary>
+    void LinkDiscord();
+
+    /// <summary>The gamertag of a new account (<see cref="Identity.SignInPhase"/> says when it is asked for); false when it cannot be one.</summary>
+    bool ChooseGamertag(string name);
+
+    /// <summary>Leaves the sign-in under way, or clears how the last one failed.</summary>
+    void CancelSignIn();
+
+    /// <summary>Signs out on this device: here and in every other Infinity game of this user.</summary>
+    Task SignOutAsync();
+
+    /// <summary>Deletes the account everywhere: the gamertag, the friends, what the server in use keeps.</summary>
+    Task DeleteAccountAsync();
 
     // Game folder and integration (ForzaMP's picker pattern: explicit, saved choice, launcher folder, look-around)
     Task FindGameAsync();
@@ -429,9 +438,6 @@ public sealed record PrivacyPolicy(string Markdown, string? Version, bool FromSe
     public static PrivacyPolicy None(string note) => new("", null, false, null, note);
 }
 
-/// <summary>A server the launcher keeps a profile for (<see cref="ILauncher.SavedServers"/>). The PIN itself stays in the settings file.</summary>
-public sealed record SavedServer(string Address, string Name, bool HasPin);
-
 /// <summary>A toast (docs/DESIGN.md §10): its look is <paramref name="Kind"/>.</summary>
 public sealed record Toast(string Title, string Body, ToastKind Kind)
 {
@@ -464,10 +470,6 @@ public sealed record LauncherSettings
 {
     /// <summary>The server's address; "" (a fresh install) is offline: no server is contacted and online features are locked.</summary>
     public string Server { get; init; } = "";
-    /// <summary>The player's name: local until a server is chosen, then the gamertag registered on it.</summary>
-    public string Name { get; init; } = "";
-    /// <summary>The PIN of <see cref="Name"/> on <see cref="Server"/> (kept per server in the file; "" while offline or not registered).</summary>
-    public string Pin { get; init; } = "";
     /// <summary>The game target id (<c>azimuth</c>).</summary>
     public string Target { get; init; } = Targets.Azimuth.AzimuthTarget.TargetId;
     public string Game { get; init; } = "";
@@ -485,8 +487,6 @@ public sealed record LauncherSettings
     public string LaunchCommand { get; init; } = "";
     public bool Patch { get; init; } = true;
 
-    /// <summary>The consent (18+, privacy policy). With a server that keeps it, a mirror of what that server holds for the profile.</summary>
-    public bool AdultConsent { get; init; }
     public BackgroundSettings Background { get; init; } = new();
     public UiSettings Ui { get; init; } = new();
     /// <summary>Where the launcher's file picker was last used, per purpose (<c>[picker]</c>).</summary>
@@ -513,7 +513,7 @@ public sealed record UiSettings
     /// <summary>How far the surfaces stand from the background: "low", "normal", "high" or "higher".</summary>
     public string Contrast { get; init; } = "normal";
     public string Locale { get; init; } = "";
-    /// <summary>The first-start welcome flow (name, game, "go online?") finished, or was never needed (a working online profile was already here).</summary>
+    /// <summary>The first-start welcome flow (name, game, "go online?") finished, or was never needed (a server and an account were already here).</summary>
     public bool SetupDone { get; init; }
     /// <summary>The controller shortcut that opens the overlay in the game (<c>overlay_shortcut</c>; the mod takes a change at its next poll).</summary>
     public Overlay.OverlayShortcut OverlayShortcut { get; init; } = Overlay.OverlayShortcuts.Default;
@@ -532,10 +532,19 @@ public sealed record ServerView(ServerState State, string? Name, int SeatsTotal,
     public string? HostKey { get; init; }
 }
 
-public enum RegisterState { Idle, Working, Taken, Deleted, Failed }
+/// <summary>The player's Infinity account on this device.</summary>
+/// <param name="Name">The gamertag; "" without an account.</param>
+/// <param name="SignedIn">There is an account, and it still works.</param>
+/// <param name="Consent">The privacy policy was accepted.</param>
+/// <param name="Working">An account action is under way (signing out, deleting, the consent).</param>
+/// <param name="Message">Why the account does not work, or how the last action went.</param>
+public sealed record ProfileView(string Name, bool SignedIn, bool Consent, bool Working, string? Message, bool MessageIsError)
+{
+    public static ProfileView None { get; } = new("", false, false, false, null, false);
 
-/// <param name="SignedIn">A valid name and a 6-digit PIN.</param>
-public sealed record ProfileView(string Name, string Pin, bool NameValid, bool SignedIn, RegisterState Register, string? Message, bool MessageIsError);
+    /// <summary>The account is from before Discord sign-in and has none linked.</summary>
+    public bool NeedsDiscord { get; init; }
+}
 
 public enum SessionState { Idle, Starting, Running, Failed }
 

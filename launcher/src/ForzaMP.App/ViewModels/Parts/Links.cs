@@ -23,7 +23,15 @@ internal static class Links
         || Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY") is { Length: > 0 }
         || string.Equals(Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP"), "gamescope", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The server's name rule (<see cref="ForzaMP.Core.Gamertag.Valid"/>): 1-15 letters or digits, the first a letter.</summary>
+    /// <summary>An address without its scheme: "play.example.net".</summary>
+    public static string HostOf(string? server)
+    {
+        var s = (server ?? "").Trim();
+        var at = s.IndexOf("://", StringComparison.Ordinal);
+        return (at >= 0 ? s[(at + 3)..] : s).TrimEnd('/');
+    }
+
+    /// <summary>What a new gamertag may be (<see cref="ForzaMP.Core.Gamertag.Valid"/>).</summary>
     public static bool ValidName(string? name) =>
         ForzaMP.Core.Gamertag.Valid(name);
 

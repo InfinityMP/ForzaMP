@@ -49,9 +49,8 @@ public sealed partial class Launcher
     /// </summary>
     private async Task InvitesLoopAsync(CancellationToken life)
     {
-        ((string Server, string Name, string Pin, string Game) Who, long Cursor)? cursor = null;
-        (string Server, string Name, string Pin, string Game)? Wanted() =>
-            Ident(Settings) is { } id && Settings.AdultConsent && SeatedApi() is { } api ? (id.Server, id.Name, id.Pin, api.Game!) : null;
+        ((Player Who, string Game) Who, long Cursor)? cursor = null;
+        (Player Who, string Game)? Wanted() => Consenting() is { } id && SeatedApi() is { } api ? (id, api.Game!) : null;
         while (!life.IsCancellationRequested)
         {
             try
@@ -85,10 +84,7 @@ public sealed partial class Launcher
                 }
                 catch (ApiException e) when (e.Kind == ApiError.SignedOut)
                 {
-                    lock (_gate)
-                    {
-                        _presence = null;
-                    }
+                    _presence.Forget();
                     cursor = null;
                 }
                 catch (ApiException e)
@@ -126,7 +122,7 @@ public sealed partial class Launcher
     /// </summary>
     private async Task ElsewhereInvitesLoopAsync(CancellationToken life)
     {
-        (string Server, string Name, string Pin)? who = null;
+        Player? who = null;
         var told = new HashSet<string>(StringComparer.Ordinal);
         var refused = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase); // a game the server refused: not asked again before then
         long next = 0;
@@ -134,8 +130,7 @@ public sealed partial class Launcher
         {
             try
             {
-                var s = Settings;
-                (string Server, string Name, string Pin)? id = Ident(s) is { } i && s.AdultConsent && IsOnline(s) ? (i.Server, i.Name, i.Pin) : null;
+                var id = Consenting();
                 if (id != who)
                 {
                     (who, next) = (id, 0);
@@ -168,10 +163,7 @@ public sealed partial class Launcher
                     }
                     catch (ApiException e) when (e.Kind == ApiError.SignedOut)
                     {
-                        lock (_gate)
-                        {
-                            _presence = null;
-                        }
+                        _presence.Forget();
                         break;
                     }
                     catch (ApiException e)
@@ -189,7 +181,7 @@ public sealed partial class Launcher
                         }
                     }
                 }
-                if (Ident(Settings) is not { } still || (still.Server, still.Name, still.Pin) != me)
+                if (Ident() != me)
                 {
                     continue; // another profile meanwhile: its own round
                 }

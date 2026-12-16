@@ -40,7 +40,6 @@ public sealed class NoVoiceTests
             """;
         var config = ClientConfig.Parse(old);
         Assert.Equal("http://192.168.1.20:8140", config.Settings.Server);
-        Assert.Equal("Sample1", config.Settings.Name);
         Assert.False(config.Settings.Background.CloseToTray);
         Assert.Equal("dark", config.Settings.Ui.Theme);
 

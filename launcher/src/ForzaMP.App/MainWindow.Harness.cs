@@ -191,7 +191,7 @@ public partial class MainWindow
         {
             (_vm.Launcher as DesignLauncher)?.PretendRunning(running);
         }
-        // --step welcome|name|game|online|consent|server|register|pin|done[=text]: that page of the welcome flow
+        // --step welcome|game|online|server|signin|consent|done[=text]: that page of the welcome flow
         // (--page setup), or of Settings › Online's connect pages (--page connect); "=text" types into it (server=play.example.net)
         if (App.Option(args, "--step") is { } step && _vm.Page is SetupViewModel flow)
         {

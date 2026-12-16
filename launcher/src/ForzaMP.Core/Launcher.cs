@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-or-later; see LICENSE.
 using System.Security.Cryptography;
+using ForzaMP.Core.Identity;
 using ForzaMP.Core.Net;
 using ForzaMP.Core.Targets;
 using ForzaMP.Core.Targets.Azimuth;
@@ -35,8 +36,6 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
 
     // ---- the state the views are built from (under _gate) ---------------------------------
     private ClientConfig _config;
-    private RegisterState _register;
-    private string? _registerMessage;
     private ServerView _server = new(ServerState.Checking, null, 0, 0, 0, null);
     private SessionState _sessionState;
     private SeatSnapshot? _seatSnapshot;
@@ -78,7 +77,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
     /// <summary>
     /// Opens the launcher on a settings file. Throws <see cref="LauncherException"/> when
     /// client.toml exists but cannot be read or parsed (the player must fix or delete it; starting
-    /// with defaults would overwrite their PIN on the first save).
+    /// with defaults would overwrite it on the first save).
     /// </summary>
     /// <param name="configPath">client.toml (it need not exist yet).</param>
     /// <param name="launcherFolder">The folder of the executable: <c>logs/</c> and the bundled <c>game/</c> folder live there.</param>
@@ -104,6 +103,12 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         _config = ClientConfig.LoadOrDefault(configPath);
         _targets = new TargetRegistry(_options.Targets ?? [new AzimuthTarget(Log.Note)]);
         _targetInfos = _targets.Infos;
+        _store = new AccountStore(_options.AccountsFolder);
+        _identity = new IdentityApi(_http, _config.Identity, _userAgent);
+        _network = new SharedSignIn<Player>(NetworkSignInAsync, (_, token) => _identity.PresenceEndAsync(token));
+        _presence = new SharedSignIn<Player>(ServerSignInAsync, (who, token) => Api(who.Server).PresenceEndAsync(token));
+        _store.Changed(); // seen: the loop reads it again only when a game changes it
+        _account = _store.Get(_identity.Base).Account;
         _updater = new Updater(_http, _userAgent, _options.UpdateApi);
         _local = new LocalApi(this, _clock);
         WatchOverlayHost();
@@ -117,8 +122,8 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         {
             _config = _config with { Settings = _config.Settings with { Game = near.Install.Root, Target = near.Target.Id } };
         }
-        // Someone who already plays online here (a server, a registered name, the consent) never meets the first-start welcome.
-        if (!_config.Settings.Ui.SetupDone && IsOnline(_config.Settings) && _config.Settings.AdultConsent && Ident(_config.Settings) is not null)
+        // Someone who already plays online here (a server, an account, the consent) never meets the first-start welcome.
+        if (!_config.Settings.Ui.SetupDone && IsOnline(_config.Settings) && _account is { Consent: true })
         {
             _config = _config with { Settings = _config.Settings with { Ui = _config.Settings.Ui with { SetupDone = true } } };
         }
@@ -214,9 +219,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
 
     private static readonly ServerView NotAsked = new(ServerState.NotAsked, null, 0, 0, 0, null);
 
-    private volatile IReadOnlyList<SavedServer> _savedServersView = [];
-
-    public IReadOnlyList<SavedServer> SavedServers => _savedServersView;
+    public string LastServer => Config.LastServer;
 
     /// <summary>A server is chosen (<see cref="ILauncher.OnlineEnabled"/>): without one, no server is ever contacted and PLAY starts the game offline.</summary>
     internal static bool HasServer(LauncherSettings s) => !string.IsNullOrWhiteSpace(s.Server);
@@ -322,22 +325,17 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
 
     /// <summary>
     /// What is missing in the settings before PLAY can work, in the order the player fixes it.
-    /// Offline (no server) only the game is asked for: consent, gamertag and PIN belong to a server.
+    /// Offline (no server) only the game is asked for: an account and the consent are for playing online.
     /// </summary>
-    internal static string? ConfigProblem(LauncherSettings s, bool gameFound, string folderHint, bool? online = null)
+    internal static string? ConfigProblem(LauncherSettings s, ProfileView profile, bool gameFound, string folderHint)
     {
-        if (online ?? HasServer(s))
+        if (IsOnline(s))
         {
-            // The order of the flow: a server, a profile on it (sign in), then the consent that server keeps.
-            if (!ClientConfig.ValidName(s.Name))
+            if (!profile.SignedIn)
             {
-                return Strings.PickGamertag;
+                return profile is { Name.Length: > 0, Message: { } why } ? why : Strings.SignInFirst;
             }
-            if (!ClientConfig.ValidPin(s.Pin))
-            {
-                return Strings.NeedPin;
-            }
-            if (!s.AdultConsent)
+            if (!profile.Consent)
             {
                 return Strings.NoConsent;
             }
@@ -365,7 +363,13 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
 
         var s = _config.Settings;
         var target = _targets.Get(s.Target);
-        var configProblem = ConfigProblem(s, _install is not null, target.FolderHint, IsOnline(s));
+        var profile = _profileView;
+        Put(ref profile, ProfileNow());
+        _profileView = profile;
+        var signIn = _signInView;
+        Put(ref signIn, _signIn);
+        _signInView = signIn;
+        var configProblem = ConfigProblem(s, profile, _install is not null, target.FolderHint);
         var settings = _settingsView;
         Put(ref settings, s);
         _settingsView = settings;
@@ -375,26 +379,6 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         _serverView = server;
 
         var online = IsOnline(s);
-        var saved = _savedServersView;
-        if (!saved.Select(p => (p.Address, p.Name)).SequenceEqual(_config.Servers.Select(p => (p.Server, p.Name))))
-        {
-            _savedServersView = [.. _config.Servers.Select(p => new SavedServer(p.Server, p.Name, true))];
-            changed = true;
-        }
-
-        var nameValid = ClientConfig.ValidName(s.Name);
-        var (message, isError) = s.Name.Length > 0 && !nameValid ? (Strings.NameRule, true)
-            : _register == RegisterState.Failed ? (_registerMessage ?? Strings.ServerError, true)
-            : !online ? (nameValid ? Strings.LocalNameOnly : Strings.PickLocalName, false)
-            : _register == RegisterState.Deleted && s.Name.Length == 0 ? (Strings.ProfileDeleted, false)
-            : _register == RegisterState.Taken && s.Pin.Length != 6 ? (Strings.NameIsRegistered, true)
-            : s.Pin.Length == 6 ? (Strings.KeepYourPin, false)
-            : (Strings.RegisterToPlay, false);
-        var profile = _profileView;
-        // Signed in is about a server: a local name alone (offline) is not a profile anywhere.
-        Put(ref profile, new ProfileView(s.Name, online ? s.Pin : "", nameValid, online && nameValid && s.Pin.Length == 6, _register, message, isError));
-        _profileView = profile;
-
         var steam = !LaunchesGame(s);
         var snap = _seatSnapshot;
         var offlinePlay = _offlineSession;
@@ -489,7 +473,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
 
         // The play checklist, from the same views; what blocks PLAY is never something it does not show, and the other way round.
         var checklist = _checklist;
-        Put(ref checklist, PlayChecklist.Build(new ChecklistFacts(s, server, game, runtime, setup, _updateView, Version, problem)));
+        Put(ref checklist, PlayChecklist.Build(new ChecklistFacts(s, profile, server, game, runtime, setup, _updateView, Version, problem)));
         _checklist = checklist;
         problem ??= checklist.Blocking.FirstOrDefault()?.Status;
 
@@ -512,7 +496,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         lock (_configWrite)
         {
             var before = Config;
-            var after = edit(before).Remembering(); // the profile in use is also the one kept for its server
+            var after = edit(before).Remembering(); // the server in use is also the last one
             if (after.SameAs(before))
             {
                 return;
@@ -527,8 +511,9 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         }
         if (wakeFriends)
         {
-            // Another name or PIN signs in again; the status pill follows another server at once.
+            // The status pill follows another server at once.
             _friendsWake.Set();
+            _networkWake.Set();
             _statusWake.Set();
         }
     }
@@ -545,25 +530,6 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         var before = Settings;
         settings = settings with { Server = ClientConfig.ServerBase(settings.Server) };
         var serverChanged = !ClientConfig.SameServer(settings.Server, before.Server);
-        // A PIN belongs to one name on one server: another name, or another server, never goes out with this one's PIN.
-        // The one kept for that name on that server comes back instead (connecting again, switching servers).
-        if ((serverChanged || !string.Equals(settings.Name, before.Name, StringComparison.OrdinalIgnoreCase)) && settings.Pin == before.Pin)
-        {
-            settings = settings with { Pin = Config.PinFor(settings.Server, settings.Name) };
-        }
-        // The consent is given to one server (its own policy): another server starts without it, a known one with what
-        // was given there. (A server that keeps consent itself says so again at the sign-in.) Offline it means nothing.
-        if (serverChanged && IsOnline(settings) && settings.AdultConsent == before.AdultConsent)
-        {
-            settings = settings with { AdultConsent = Config.ConsentFor(settings.Server, settings.Name) };
-        }
-        // M1b (SERVER.md §3.1): the same server at another address (its LAN one, its public one) is known by its hostKey, so
-        // the profile kept for it there comes along, never a profile of another server.
-        if (serverChanged && IsOnline(settings) && settings.Pin.Length == 0 && Config.ProfileByHostKey(ProbedHostKey(settings.Server), settings.Name) is { } known)
-        {
-            Note($"{settings.Server} is the server known at {known.Server} (same hostKey): its profile is used");
-            settings = settings with { Pin = known.Pin, AdultConsent = known.Consent };
-        }
         string? error = null;
         try
         {
@@ -575,7 +541,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         }
         if (error is null && serverChanged)
         {
-            ServerChanged(before.Server);
+            ServerChanged();
         }
         if (error is null && settings.Background.StartWithSystem != before.Background.StartWithSystem)
         {
@@ -584,15 +550,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         Mutate(() =>
         {
             _saveError = error;
-            if (settings.Name != before.Name || serverChanged)
-            {
-                (_register, _registerMessage) = (RegisterState.Idle, null); // the last REGISTER outcome was about another name
-            }
         });
-        if (error is null && settings.AdultConsent != before.AdultConsent)
-        {
-            ConsentChanged();
-        }
         if (settings.Game != before.Game || settings.Target != before.Target)
         {
             RefreshGame();

@@ -27,7 +27,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         Categories =
         [
             new CategoryEntry("profile", S["settings.profile"]),
-            new CategoryEntry(Routes.OnlineCategory, S["settings.online"]), // the server, the profile on it, privacy (SettingsViewModel.Online.cs)
+            new CategoryEntry(Routes.OnlineCategory, S["settings.online"]), // the server, privacy (SettingsViewModel.Online.cs)
             new CategoryEntry(ServersCategory, S["settings.servers"]), // the servers this player manages, hosting from this PC (SettingsViewModel.Servers.cs)
             new CategoryEntry("game", S["settings.game"]),
             new CategoryEntry("notifications", S["settings.notifications"]),
@@ -37,7 +37,7 @@ public sealed partial class SettingsViewModel : PageViewModel
             new CategoryEntry("about", S["settings.about"]),
         ];
         _category = Categories[0];
-        Profile = new ProfileForm(shell);
+        Profile = new AccountForm(shell);
         Game = new GameForm(shell);
         Game.Refresh();
 
@@ -62,13 +62,6 @@ public sealed partial class SettingsViewModel : PageViewModel
         InitGameSettings();
         InitOnline();
         InitManaged();
-        Profile.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(ProfileForm.PinRevealed))
-            {
-                RefreshHints(); // the eye was pressed: X now says the other thing
-            }
-        };
     }
 
     /// <summary>The fixed categories, and one per page of the game's own settings (SettingsViewModel.GameSettings.cs).</summary>
@@ -110,7 +103,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         return this;
     }
 
-    public ProfileForm Profile { get; }
+    public AccountForm Profile { get; }
 
     public GameForm Game { get; }
 
@@ -139,10 +132,6 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     public override void OnStateChanged()
     {
-        if (_localName == Launcher.Settings.Name)
-        {
-            _localName = null; // saved: the box follows the settings again
-        }
         Profile.Refresh();
         Game.Refresh();
         SyncManaged();

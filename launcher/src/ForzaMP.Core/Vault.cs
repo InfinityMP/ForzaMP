@@ -5,30 +5,15 @@ using System.Text;
 namespace ForzaMP.Core;
 
 /// <summary>
-/// The PIN at rest in client.toml (owner, 2026-11-23): encrypted with Windows' DPAPI for the current user
-/// (<c>pin = "dpapi:&lt;base64&gt;"</c>), so opening the file does not show it. Under Wine/Proton the same
-/// crypt32 calls work. The folder stays portable: on another PC or user the value cannot be decrypted,
-/// reads as no PIN, and the launcher asks for the PIN once (the player knows it). A plain 6-digit PIN from
-/// an older file is still read, and is encrypted at the next save.
+/// Secrets at rest, encrypted with Windows' DPAPI for the current user; under Wine and Proton the same crypt32 calls work.
+/// On another PC or user they read as none, and are asked for again.
 /// </summary>
-public static class PinVault
+internal static class Vault
 {
     private const string Prefix = "dpapi:";
     private const int UiForbidden = 0x1;
-    private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("infinity-pin-v1");
-
-    /// <summary>A server's management token (OD-254 §14.1) is kept the same way, under its own entropy: a PIN's value never opens a token or the reverse.</summary>
+    /// <summary>A server's management token (OD-254 §14.1) in client.toml.</summary>
     private static readonly byte[] TokenEntropy = Encoding.ASCII.GetBytes("infinity-admin-token-v1");
-
-    /// <summary>What client.toml keeps for <paramref name="pin"/>: "" for none, else the encrypted form (the plain PIN only if encryption is unavailable).</summary>
-    public static string Protect(string pin)
-    {
-        if (string.IsNullOrEmpty(pin))
-        {
-            return "";
-        }
-        return Crypt(Encoding.UTF8.GetBytes(pin), protect: true, Entropy) is { } sealedBytes ? Prefix + Convert.ToBase64String(sealedBytes) : pin;
-    }
 
     /// <summary>What client.toml keeps for a remote server's management token: "" for none, else <c>dpapi:&lt;base64&gt;</c> (never plain: without DPAPI it is not kept).</summary>
     internal static string ProtectToken(string token) =>
@@ -44,27 +29,6 @@ public static class PinVault
         try
         {
             return Crypt(Convert.FromBase64String(stored[Prefix.Length..]), protect: false, TokenEntropy) is { } plain ? Encoding.UTF8.GetString(plain) : "";
-        }
-        catch (FormatException)
-        {
-            return "";
-        }
-    }
-
-    /// <summary>The PIN from what client.toml keeps: the decrypted PIN, a legacy plain PIN as it is, or "" when it cannot be read here.</summary>
-    public static string Reveal(string stored)
-    {
-        if (string.IsNullOrEmpty(stored))
-        {
-            return "";
-        }
-        if (!stored.StartsWith(Prefix, StringComparison.Ordinal))
-        {
-            return stored; // an older file's plain PIN: encrypted at the next save
-        }
-        try
-        {
-            return Crypt(Convert.FromBase64String(stored[Prefix.Length..]), protect: false, Entropy) is { } plain ? Encoding.UTF8.GetString(plain) : "";
         }
         catch (FormatException)
         {

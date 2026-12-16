@@ -131,25 +131,31 @@ public static class Strings
     public static string Unreachable => T("core.unreachable");
     public static string SignInAgain => T("core.sign_in_again");
     public static string GamertagRule => T("core.gamertag_rule");
+    public static string NoSuchGamertag => T("core.no_such_gamertag");
+    public static string SignInFirst => T("core.sign_in_first");
+    public static string LinkDiscordFirst => T("core.link_discord_first");
+    public static string CouldNotSignIn => T("core.could_not_sign_in");
+    public static string ServerNotInfinity => T("core.server_not_infinity");
+    public static string StopBeforeAccount => T("core.stop_before_account");
+    public static string SignedOutHere => T("core.signed_out_here");
+    public static string AccountNotForgotten => T("core.account_not_forgotten");
+    public static string AccountDeleted(string name) => F("core.account_deleted", ("name", name));
+    public static string FriendsAreYours => T("core.friends_are_yours");
+    public static string SignInToAddFriends => T("core.sign_in_to_add_friends");
     public static string GamertagTaken => T("core.gamertag_taken");
     public static string SignInCancelled => T("core.sign_in_cancelled");
     public static string SignInExpired => T("core.sign_in_expired");
     public static string DiscordUnreachable => T("core.discord_unreachable");
     public static string DiscordHasGamertag(string name) => F("core.discord_has_gamertag", ("name", name));
     public static string GamertagWait(long seconds) => F("core.gamertag_wait", ("n", Math.Max(1, (seconds + 59) / 60).ToString(CultureInfo.InvariantCulture)));
-    public static string WrongPin => T("core.wrong_pin");
-    public static string NotRegistered => T("core.not_registered");
     public static string NoConsent => T("core.no_consent");
     public const string GuideUrl = "https://github.com/InfinityMP/ForzaMP#readme";
     public static string InUse => T("core.in_use");
     public static string QueueFull => T("core.queue_full");
     public static string SessionExpired => T("core.session_expired");
-    public static string Taken => T("core.taken");
     public static string SignedOut => T("core.signed_out");
     public static string ServerError => T("core.server_error");
     public static string BadAnswer => T("core.bad_answer");
-    public static string CouldNotRegister => T("core.could_not_register");
-    public static string CouldNotDelete => T("core.could_not_delete");
     public static string SessionEnded => T("core.session_ended");
     public static string SeatLapsed => T("core.seat_lapsed");
     public static string QueuedWait => T("core.queued_wait");
@@ -165,7 +171,6 @@ public static class Strings
     public static string PlayNoGame => T("core.play_no_game");
     public static string PlayUnknownGame(string game) => F("core.play_unknown_game", ("game", game));
     public static string CantReachNow => T("core.cant_reach_now");
-    public static string RegisterFirst => T("core.register_first");
     public static string NotConnectedYet => T("core.not_connected_yet");
 
     public static string CannotReach(string why) => F("core.cannot_reach", ("why", why));
@@ -185,11 +190,8 @@ public static class Strings
         : F("core.wait_minutes", ("n", N((seconds + 59) / 60)));
 
     // ---- what blocks PLAY -----------------------------------------------------------------
-    public static string PickGamertag => T("core.pick_gamertag");
-    public static string NeedPin => T("core.need_pin");
     public static string SetServer => T("core.set_server");
     public static string InstallPatchFirst => T("core.install_patch_first");
-    public static string StopBeforeDelete => T("core.stop_before_delete");
     public static string PressStopFirst => T("core.press_stop_first");
 
     /// <summary>PLAY while the launcher stands by for a game that signed in by itself (the overlay host).</summary>
@@ -202,8 +204,6 @@ public static class Strings
 
     public static string AnotherLauncher(int port) => F("core.another_launcher", ("port", port.ToString(CultureInfo.InvariantCulture)));
 
-    public static string ExpiredAndTaken(string name) => F("core.expired_and_taken", ("name", name));
-
     // ---- offline first: no server chosen ---------------------------------------------------
     /// <summary>An online action asked for while no server is set (register, friends, reports).</summary>
     public static string OnlineOff => T("core.online_off");
@@ -213,10 +213,6 @@ public static class Strings
     public const string OnlineOffInGame = "Online is off: connect to a server in the ForzaMP launcher (Settings, Online)";
 
 
-    /// <summary>The profile card while offline: the name is only on this device.</summary>
-    public static string LocalNameOnly => T("core.local_name_only");
-
-    public static string PickLocalName => T("core.pick_local_name");
 
     // ---- asking a server who it is (Connect) ----------------------------------------------
     public static string ProbeInvalid => T("core.probe_invalid");
@@ -237,11 +233,7 @@ public static class Strings
     public static string ConsentNotStored => T("core.consent_not_stored");
     public static string PrivacyChanged => T("core.privacy_changed");
 
-    /// <summary>A server without <c>GET /privacy</c> (before 1.4.0). The launcher has no policy of its own to show instead.</summary>
-    public static string PrivacyNone => T("core.privacy_none");
 
-    /// <summary>No server is chosen (offline): there is no policy to show.</summary>
-    public static string PrivacyNoServer => T("core.privacy_no_server");
 
     // ---- the status pill (the session's state machine) ------------------------------------
     public static string Ready => T("core.status.ready");
@@ -276,18 +268,9 @@ public static class Strings
         };
     }
 
-    // ---- profile card ---------------------------------------------------------------------
-    public static string NameRule => T("core.name_rule");
-    public static string ProfileDeleted => T("core.profile_deleted");
-    public static string NameIsRegistered => T("core.name_is_registered");
-    public static string KeepYourPin => T("core.keep_your_pin");
-    public static string RegisterToPlay => T("core.register_to_play");
 
     // ---- friends --------------------------------------------------------------------------
-    public static string RegisterToAddFriends => T("core.register_to_add_friends");
     public static string LoadingFriends => T("core.loading_friends");
-    public static string FriendsAreOnServer => T("core.friends_are_on_server");
-    public static string SignedOutTryAgain => T("core.signed_out_try_again");
 
     public static string FriendsNow(string name) => F("core.friends_now", ("name", name));
     public static string RequestSent(string name) => F("core.request_sent", ("name", name));

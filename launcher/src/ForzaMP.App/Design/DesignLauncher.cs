@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-or-later; see LICENSE.
 using ForzaMP.Core;
+using ForzaMP.Core.Identity;
 using ForzaMP.Core.Targets;
 using ForzaMP.Core.Targets.Azimuth;
 using CoreStrings = ForzaMP.Core.Strings;
@@ -39,13 +40,14 @@ public sealed partial class DesignLauncher : ILauncher
         GameOverlay.Attach(this, toast => Toasted?.Invoke(this, toast));
         if (start == DemoStart.Offline)
         {
-            Settings = Settings with { Server = "", Pin = "", AdultConsent = false };
-            SavedServers = [new SavedServer(DemoServer, "Alex", true)]; // disconnected: the PIN is kept for that server
+            Settings = Settings with { Server = "" };
         }
         else if (start == DemoStart.Fresh)
         {
-            // A bare machine: no name, no game (the pinned runtime not installed), no server.
+            // A bare machine: no account, no game (the pinned runtime not installed), no server.
             Settings = new LauncherSettings { Server = "", Ui = new UiSettings { SetupDone = false } };
+            LastServer = "";
+            Profile = ProfileView.None;
             Game = Game with { Install = null, Check = null, Integration = null };
             Games = [];
             Runtime = Runtime with { State = RuntimeState.NotInstalled, InstalledVersion = null, Folder = @"C:\Users\Alex\AppData\Local\ForzaMP\azimuth" };
@@ -55,7 +57,6 @@ public sealed partial class DesignLauncher : ILauncher
     }
 
     private const string DemoServer = "https://play.example.net";
-    private const string DemoPin = "482913";
 
     /// <summary>A problem a <c>--state</c> put there: it stays whatever the settings say.</summary>
     private string? _pretended;
@@ -63,21 +64,17 @@ public sealed partial class DesignLauncher : ILauncher
 
     /// <summary>
     /// What the real launcher derives from its settings, in short: with no server the launcher is
-    /// offline (no profile on any server, no friends, the server never asked, PLAY asks only for
-    /// the game); with one, the consent, the gamertag and its PIN come first.
+    /// offline (no friends, the server never asked, PLAY asks only for the game); with one, the account and the consent
+    /// come first.
     /// </summary>
     private void Sync()
     {
         var s = Settings;
         var online = !string.IsNullOrWhiteSpace(s.Server);
-        var named = ForzaMP.Core.Gamertag.Valid(s.Name);
-        var signedIn = online && named && s.Pin.Length == 6;
         if (!online)
         {
             Server = new ServerView(ServerState.NotAsked, null, 0, 0, 0, null);
             Friends = new FriendsView(false, [], [], [], null, false, false);
-            Profile = new ProfileView(s.Name, "", named, false, Profile.Register == RegisterState.Failed ? RegisterState.Failed : RegisterState.Idle,
-                named ? CoreStrings.LocalNameOnly : CoreStrings.PickLocalName, false);
         }
         else
         {
@@ -85,13 +82,9 @@ public sealed partial class DesignLauncher : ILauncher
             {
                 Server = new ServerView(ServerState.Online, "ForzaMP", 32, 12, 0, null);
             }
-            if (Profile.Register is not (RegisterState.Working or RegisterState.Taken or RegisterState.Deleted) || signedIn)
+            if (Profile is not { SignedIn: true, Consent: true })
             {
-                Profile = new ProfileView(s.Name, s.Pin, named, signedIn, RegisterState.Idle, signedIn ? CoreStrings.KeepYourPin : CoreStrings.RegisterToPlay, false);
-            }
-            if (!signedIn || !s.AdultConsent)
-            {
-                // friends are the server's, and it gives none before the consent
+                // no friends before the consent
                 Friends = new FriendsView(false, [], [], [], null, false, false);
             }
             else if (!Friends.Loaded)
@@ -100,7 +93,7 @@ public sealed partial class DesignLauncher : ILauncher
             }
         }
         var problem = _pretended
-            ?? (online ? !named ? CoreStrings.PickGamertag : !signedIn ? CoreStrings.NeedPin : !s.AdultConsent ? CoreStrings.NoConsent : null : null)
+            ?? (!online ? null : !Profile.SignedIn ? CoreStrings.SignInFirst : !Profile.Consent ? CoreStrings.NoConsent : null)
             ?? (Game.Install is null ? CoreStrings.SetGameFolder("the one with azimuth.exe") : null)
             ?? (Runtime.State == RuntimeState.UpdateAvailable ? CoreStrings.RuntimeUpdateNeeded(DemoRuntime.Name, DemoRuntime.Version) : Runtime.Busy ? CoreStrings.RuntimeBusy(DemoRuntime.Name) : null)
             ?? GameSetup.State switch
@@ -128,16 +121,19 @@ public sealed partial class DesignLauncher : ILauncher
     public LauncherSettings Settings { get; private set; } = new()
     {
         Server = "https://play.example.net",
-        Name = "Alex",
-        Pin = "482913",
         Game = @"C:\Games\Azimuth",
-        AdultConsent = true,
         Ui = new UiSettings { SetupDone = true },
     };
 
     public ServerView Server { get; private set; } = new(ServerState.Online, "ForzaMP", 32, 12, 0, null);
 
-    public ProfileView Profile { get; private set; } = new("Alex", "482913", true, true, RegisterState.Idle, null, false);
+    public ProfileView Profile { get; private set; } = SignedInAs("Alex", consent: true);
+
+    private static ProfileView SignedInAs(string name, bool consent) => new(name, true, consent, false, null, false);
+
+    public SignInView SignIn { get; private set; } = SignInView.None;
+
+    public string LastServer { get; private set; } = DemoServer;
 
     public SessionView Session { get; private set; } = new(SessionState.Idle, null, 0, false, false, CoreStrings.Ready, "plain");
 
@@ -211,7 +207,7 @@ public sealed partial class DesignLauncher : ILauncher
     /// <summary>The play checklist of the pretend state, made by the real builder from the views as they are now.</summary>
     public PlayChecklist Checklist => PlayChecklist.Build(Facts(PlayProblem));
 
-    private ChecklistFacts Facts(string? problem) => new(Settings, Server, Game, Runtime, GameSetup, Update, Version, problem);
+    private ChecklistFacts Facts(string? problem) => new(Settings, Profile, Server, Game, Runtime, GameSetup, Update, Version, problem);
 
     /// <summary>For screenshots and trying things (<c>--state</c>): another situation than the happy one.</summary>
     public void Pretend(string? state)
@@ -220,7 +216,7 @@ public sealed partial class DesignLauncher : ILauncher
         {
             foreach (var one in state.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                Pretend(one); // several at once: --state named,need-dump
+                Pretend(one); // several at once: --state connected,need-dump
             }
             return;
         }
@@ -234,13 +230,6 @@ public sealed partial class DesignLauncher : ILauncher
                 PretendCrash(state);
                 break;
             // ── the welcome flow's situations (with --demo-fresh) ──
-            case "named":
-                Change(() =>
-                {
-                    Settings = Settings with { Name = "Alex" };
-                    Sync();
-                });
-                break;
             case "downloading":
                 PretendRuntime(RuntimeState.Downloading);
                 Change(Sync);
@@ -285,35 +274,38 @@ public sealed partial class DesignLauncher : ILauncher
                 });
                 break;
             case "connected":
-                // a server is chosen, no profile on it yet
+                // a server is chosen, no account yet
                 Change(() =>
                 {
-                    Settings = Settings with { AdultConsent = false, Server = DemoServer, Pin = "" };
+                    Settings = Settings with { Server = DemoServer };
+                    Profile = ProfileView.None;
                     Sync();
                 });
                 break;
-            case "taken":
+            case "sign-in-code" or "sign-in-name" or "taken":
                 Change(() =>
                 {
-                    Settings = Settings with { AdultConsent = false, Server = DemoServer, Name = "Luna", Pin = "" };
+                    Settings = Settings with { Server = DemoServer };
+                    Profile = ProfileView.None;
+                    SignIn = state == "sign-in-code" ? DemoCode
+                        : new SignInView(SignInPhase.Choosing, Suggested: "Luna", DiscordName: "luna", Error: state == "taken" ? CoreStrings.GamertagTaken : null);
                     Sync();
-                    Profile = new ProfileView("Luna", "", true, false, RegisterState.Taken, CoreStrings.NameIsRegistered, true);
                 });
                 break;
             case "signed-in":
-                // registered on the server, the consent not given yet (it is asked for right after signing in)
+                // signed in, the consent not given yet (it is asked for right after)
                 Change(() =>
                 {
-                    Settings = Settings with { AdultConsent = false, Server = DemoServer, Name = Settings.Name.Length > 0 ? Settings.Name : "Alex", Pin = DemoPin };
-                    SavedServers = [new SavedServer(DemoServer, Settings.Name, true)];
+                    Settings = Settings with { Server = DemoServer };
+                    Profile = SignedInAs("Alex", consent: false);
                     Sync();
                 });
                 break;
             case "registered":
                 Change(() =>
                 {
-                    Settings = Settings with { AdultConsent = true, Server = DemoServer, Name = Settings.Name.Length > 0 ? Settings.Name : "Alex", Pin = DemoPin };
-                    SavedServers = [new SavedServer(DemoServer, Settings.Name, true)];
+                    Settings = Settings with { Server = DemoServer };
+                    Profile = SignedInAs("Alex", consent: true);
                     Sync();
                 });
                 break;
@@ -390,11 +382,10 @@ public sealed partial class DesignLauncher : ILauncher
             case "signedout":
                 Change(() =>
                 {
-                    PlayProblem = CoreStrings.PickGamertag;
-                    Settings = Settings with { Name = "", Pin = "" };
-                    Profile = new ProfileView("", "", false, false, RegisterState.Idle, CoreStrings.RegisterToPlay, false);
+                    PlayProblem = CoreStrings.SignInFirst;
+                    Profile = new ProfileView("Alex", false, true, false, CoreStrings.SignInAgain, true);
                     Friends = new FriendsView(false, [], [], [], null, false, false);
-                    Session = Session with { Status = CoreStrings.PickGamertag.ToUpperInvariant(), Tone = "warn" };
+                    Session = Session with { Status = CoreStrings.SignInFirst.ToUpperInvariant(), Tone = "warn" };
                 });
                 break;
             // INVITES.md: invites up, the player in a lobby (the quiet rule), leading a private one (every pill, join requests), a guest in one
@@ -486,17 +477,11 @@ public sealed partial class DesignLauncher : ILauncher
         Change(() =>
         {
             var before = Settings;
-            // as the real one: a PIN belongs to one name on one server, and the one kept for a server comes back with it
-            if ((settings.Server != before.Server || !string.Equals(settings.Name, before.Name, StringComparison.OrdinalIgnoreCase)) && settings.Pin == before.Pin)
-            {
-                var kept = SavedServers.Any(p => p.Address == settings.Server && string.Equals(p.Name, settings.Name, StringComparison.OrdinalIgnoreCase));
-                settings = settings with { Pin = kept ? DemoPin : "" };
-            }
             if (settings.Server != before.Server)
             {
                 Server = new ServerView(ServerState.NotAsked, null, 0, 0, 0, null);
                 Friends = new FriendsView(false, [], [], [], null, false, false);
-                Profile = Profile with { Register = RegisterState.Idle };
+                LastServer = settings.Server.Length > 0 ? settings.Server : LastServer;
             }
             Settings = settings;
             Sync();
@@ -504,7 +489,15 @@ public sealed partial class DesignLauncher : ILauncher
         return Task.CompletedTask;
     }
 
-    public Task SetConsentAsync(bool adult) => SaveSettingsAsync(Settings with { AdultConsent = adult });
+    public Task SetConsentAsync(bool accepted)
+    {
+        Change(() =>
+        {
+            Profile = Profile with { Consent = accepted };
+            Sync();
+        });
+        return Task.CompletedTask;
+    }
 
     /// <summary>Any address answers as a ForzaMP server with 12 players in its 32 seats; one with "down", "other" or "old" in it shows that failure.</summary>
     /// <summary>Two invented servers, the first one official.</summary>
@@ -532,8 +525,6 @@ public sealed partial class DesignLauncher : ILauncher
             _ => new ServerProbe(ServerProbeState.Ok, url, "ForzaMP", 32, 12, 0, null),
         };
     }
-
-    public IReadOnlyList<SavedServer> SavedServers { get; private set; } = [];
 
     /// <summary>Three neutral games (no real title, no art: the generic icon), unless a screenshot gives the first a picture (<c>--cover file</c>).</summary>
     public IReadOnlyList<TargetGame> Games { get; private set; } = DemoGames;
@@ -573,10 +564,10 @@ public sealed partial class DesignLauncher : ILauncher
         + "*Example Club, updated on 2 November 2026.*\n\n"
         + "This server is run by volunteers. Online play and friends are for adults: you must be **18 or older**.\n\n"
         + "## What we keep\n\n"
-        + "- your **gamertag**\n- a hash of your PIN (never the PIN itself)\n- your friends list\n- reports you file, until they are reviewed\n\n"
+        + "- your **gamertag**\n- your friends list\n- reports you file, until they are reviewed\n\n"
         + "## What we never keep\n\n"
         + "1. Your game: your copy stays on your device.\n"
-        + "2. Your PIN: only a hash of it is stored.\n\n"
+        + "2. Your Discord account: only its number is stored.\n\n"
         + "## Deleting your data\n\n"
         + "Use *Settings, Online, Delete My Profile on This Server*. Unused gamertags are deleted after a month.\n\n"
         + "> If something here is unclear, ask before you agree.\n\n"
@@ -585,70 +576,90 @@ public sealed partial class DesignLauncher : ILauncher
 
     public async Task<PrivacyPolicy> GetPrivacyPolicyAsync()
     {
-        if (!((ILauncher)this).OnlineEnabled)
-        {
-            return PrivacyPolicy.None(CoreStrings.PrivacyNoServer);
-        }
         await Pause(400).ConfigureAwait(false);
         if (_noPolicy)
         {
-            return PrivacyPolicy.None(CoreStrings.PrivacyNone);
+            return PrivacyPolicy.None(CoreStrings.PrivacyUnreachable);
         }
-        return new PrivacyPolicy(DemoPrivacy, "3f6c0a1d9b2e47c58a6f1d0e9c7b5a43210fedcba9876543210fedcba9876543", true, Settings.Server + "/privacy", null);
+        return new PrivacyPolicy(DemoPrivacy, "3f6c0a1d9b2e47c58a6f1d0e9c7b5a43210fedcba9876543210fedcba9876543", true, "https://id.example.net/privacy", null);
     }
 
-    public async Task RegisterAsync(string name)
+    private static readonly SignInView DemoCode = new(SignInPhase.Waiting, "K7Q2-M9XD", new Uri("https://id.example.net/link?code=K7Q2-M9XD"));
+
+    private CancellationTokenSource? _signInRun;
+
+    public void BeginSignIn() => _ = PretendSignInAsync();
+
+    public void LinkDiscord() => _ = PretendSignInAsync();
+
+    /// <summary>The browser's part takes three seconds here; then the gamertag is asked for.</summary>
+    private async Task PretendSignInAsync()
     {
-        if (!((ILauncher)this).OnlineEnabled)
+        using var run = new CancellationTokenSource();
+        _signInRun = run;
+        try
         {
-            Change(() => Profile = Profile with { Register = RegisterState.Failed, Message = CoreStrings.OnlineOff, MessageIsError = true });
-            return;
+            Change(() => SignIn = DemoCode);
+            await Task.Delay(2000, run.Token).ConfigureAwait(false);
+            Change(() => SignIn = DemoCode with { Phase = SignInPhase.Confirming });
+            await Task.Delay(1000, run.Token).ConfigureAwait(false);
+            Change(() => SignIn = new SignInView(SignInPhase.Choosing, Suggested: "Alex", DiscordName: "alex"));
         }
-        Change(() =>
+        catch (OperationCanceledException)
         {
-            Settings = Settings with { Name = name, Pin = "" };
-            Profile = new ProfileView(name, "", true, false, RegisterState.Working, null, false);
-        });
-        await Pause(900).ConfigureAwait(false);
-        Change(() =>
+            Change(() => SignIn = SignInView.None);
+        }
+        _signInRun = null;
+    }
+
+    public bool ChooseGamertag(string name)
+    {
+        if (SignIn.Phase != SignInPhase.Choosing || !ForzaMP.Core.Gamertag.Valid(name))
         {
-            // a name of the demo's friends is someone's: the page asks for its PIN ("It's mine")
-            if (DemoFriends.Friends.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        }
+        _ = FinishAsync();
+        return true;
+
+        async Task FinishAsync()
+        {
+            Change(() => SignIn = SignIn with { Phase = SignInPhase.Finishing, Error = null });
+            await Pause(700).ConfigureAwait(false);
+            Change(() =>
             {
-                Profile = new ProfileView(name, "", true, false, RegisterState.Taken, CoreStrings.NameIsRegistered, true);
-                return;
-            }
-            Settings = Settings with { Name = name, Pin = DemoPin };
-            SavedServers = [.. SavedServers.Where(p => p.Address != Settings.Server), new SavedServer(Settings.Server, name, true)];
-            Profile = Profile with { Register = RegisterState.Idle };
-            Sync();
-        });
+                // a name of the demo's friends is someone's
+                if (DemoFriends.Friends.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    SignIn = SignIn with { Phase = SignInPhase.Choosing, Suggested = name, Error = CoreStrings.GamertagTaken };
+                    return;
+                }
+                Profile = SignedInAs(name, consent: false);
+                SignIn = SignInView.None;
+                Sync();
+            });
+        }
     }
 
-    public async Task UsePinAsync(string name, string pin)
+    public void CancelSignIn()
     {
-        Change(() => Profile = Profile with { Register = RegisterState.Working });
+        _signInRun?.Cancel();
+        Change(() => SignIn = SignInView.None);
+    }
+
+    public Task SignOutAsync() => LeaveAccountAsync(CoreStrings.SignedOutHere);
+
+    public Task DeleteAccountAsync() => LeaveAccountAsync(CoreStrings.AccountDeleted(Profile.Name));
+
+    private async Task LeaveAccountAsync(string note)
+    {
+        Change(() => Profile = Profile with { Working = true });
         await Pause(700).ConfigureAwait(false);
         Change(() =>
         {
-            Settings = Settings with { Name = name, Pin = pin };
-            Profile = Profile with { Register = RegisterState.Idle };
+            Profile = ProfileView.None with { Message = note };
             Sync();
         });
     }
-
-    public async Task DeleteProfileAsync()
-    {
-        await Pause(700).ConfigureAwait(false);
-        Change(() =>
-        {
-            SavedServers = [.. SavedServers.Where(p => p.Address != Settings.Server)];
-            Settings = Settings with { Name = "", Pin = "" };
-            Sync();
-            Profile = new ProfileView("", "", false, false, RegisterState.Deleted, CoreStrings.ProfileDeleted, false);
-        });
-    }
-
     public async Task FindGameAsync()
     {
         Change(() => Game = Game with { Searching = true });

@@ -6,7 +6,7 @@
              xmlns:input="clr-namespace:ForzaMP.App.Input"
              Focusable="False">
   <!-- DataContext: PrivacyViewModel. THE privacy component: the content of the welcome flow's consent page, which
-       Settings › Online's Privacy Policy row also opens (alone): what ForzaMP's servers keep, then the server's own policy (MarkdownView: each
+       Settings › Online's Privacy Policy row also opens (alone): who may play, then the Infinity network's policy (MarkdownView: each
        section a card the D-pad stops on), scrolling; and under them, always on screen, "I'm 18 or older and I accept
        the privacy policy". The switch is at the bottom because it comes after the text, and stays put so nobody
        scrolls a whole policy to reach it; the focus starts on it. -->
@@ -19,12 +19,10 @@
     <c:SmoothScrollViewer Padding="16,22,24,30" EdgePadding="110" FadeEdges="50" input:FocusNav.IsGroup="True"
                           Visibility="{Binding Loading, Converter={StaticResource Conv.Visible}, ConverterParameter=!}">
       <StackPanel>
-        <!-- what every ForzaMP server keeps, before the server's own words -->
         <StackPanel Margin="20,0,20,18">
           <TextBlock Text="{Binding Lead}" Style="{StaticResource Text.Caption}" FontSize="24" Margin="0,0,0,10"
                      Visibility="{Binding Lead, Converter={StaticResource Conv.Visible}}" />
           <TextBlock Text="{Binding S[setup.consent.p1]}" Style="{StaticResource Text.Body}" FontSize="30" LineHeight="42" />
-          <TextBlock Text="{Binding S[setup.consent.p2]}" Style="{StaticResource Text.Caption}" Margin="0,12,0,0" />
         </StackPanel>
         <Border Style="{StaticResource Card}" Margin="0,0,0,14" Visibility="{Binding Note, Converter={StaticResource Conv.Visible}}">
           <Grid>

@@ -194,7 +194,7 @@ internal sealed class AccountStore
                 }
                 var sealedBytes = new byte[file.Length];
                 file.ReadExactly(sealedBytes);
-                if (PinVault.Crypt(sealedBytes, protect: false, Entropy) is { Length: > 0 and <= MaxBytes } plain && Doc.Parse(plain) is { } doc)
+                if (Vault.Crypt(sealedBytes, protect: false, Entropy) is { Length: > 0 and <= MaxBytes } plain && Doc.Parse(plain) is { } doc)
                 {
                     return doc;
                 }
@@ -241,7 +241,7 @@ internal sealed class AccountStore
                 return false;
             }
             doc.CountWrite();
-            return PinVault.Crypt(doc.ToBytes(), protect: true, Entropy) is { } sealedBytes && Replace(sealedBytes);
+            return Vault.Crypt(doc.ToBytes(), protect: true, Entropy) is { } sealedBytes && Replace(sealedBytes);
         }
         finally
         {

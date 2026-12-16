@@ -5,11 +5,10 @@ using ForzaMP.Core;
 namespace ForzaMP.App.ViewModels;
 
 /// <summary>
-/// The privacy policy, read inside the launcher (never a browser): the server's own
-/// (<c>GET /privacy</c>, Markdown) rendered by Views/Settings/MarkdownView. The launcher has no
-/// policy of its own: a server that publishes none (before 1.4.0) gets a note saying so, and
-/// nothing stands in for it. And, under the text, its acceptance ("I'm 18 or older and I accept the
-/// privacy policy"): given or withdrawn here, at once, stored by the server. The one privacy
+/// The privacy policy, read inside the launcher (never a browser): the Infinity network's
+/// (Markdown) rendered by Views/Settings/MarkdownView. The launcher has no text of its own: a note says why
+/// there is none to show, and nothing stands in for it. And, under the text, its acceptance ("I'm 18 or older and I accept the
+/// privacy policy"): given or withdrawn here, at once, stored with the account. The one privacy
 /// component (view: Views/Settings/PrivacyPolicyPanel.xaml), the content of the welcome flow's consent
 /// page; Settings › Online's Privacy Policy row opens that same page alone (SetupViewModel.PrivacyPolicy).
 /// Not a page by itself (it is a PageViewModel for the shell, the strings and the launcher it needs). A link of
@@ -30,12 +29,12 @@ public sealed class PrivacyViewModel : PageViewModel
 
     public string Markdown => _policy?.Markdown ?? "";
 
-    /// <summary>Whose policy it is: the server's, with its address (nothing when there is none).</summary>
+    /// <summary>Whose policy it is (nothing when there is none).</summary>
     public string Source => _policy is { FromServer: true }
-        ? S.Format("privacy.from_server", ("server", ProfileForm.HostOf(Launcher.Settings.Server)))
+        ? S["privacy.from_network"]
         : "";
 
-    /// <summary>Why there is no policy to show (the server publishes none, or could not be reached).</summary>
+    /// <summary>Why there is no policy to show (it could not be reached).</summary>
     public string Note => _policy?.Note ?? "";
 
     /// <summary>The first characters of the version a consent would name.</summary>
@@ -48,21 +47,21 @@ public sealed class PrivacyViewModel : PageViewModel
     /// <summary>A line over the text (the consent step: "You are signed in on …. One last thing").</summary>
     public string Lead { get; init; } = "";
 
-    /// <summary>There is a profile on the server to keep a consent with.</summary>
-    public bool ShowAccept => Launcher.OnlineEnabled && Launcher.Profile.SignedIn;
+    /// <summary>There is an account to keep a consent with.</summary>
+    public bool ShowAccept => Launcher.Profile.SignedIn;
 
-    /// <summary>No profile yet: what to do first.</summary>
+    /// <summary>No account yet: what to do first.</summary>
     public string NoProfileText => S["setup.done.online_no_profile_detail"];
 
-    public bool CanChange => !Launcher.Session.Busy && Launcher.Profile.Register != RegisterState.Working;
+    public bool CanChange => !Launcher.Session.Busy && !Launcher.Profile.Working;
 
-    /// <summary>The server holds this profile's consent. Set: given or withdrawn at once (the switch shows what the server kept).</summary>
+    /// <summary>The account's consent. Set: given or withdrawn at once (the switch shows what was kept).</summary>
     public bool Accepted
     {
-        get => Launcher.Settings.AdultConsent;
+        get => Launcher.Profile.Consent;
         set
         {
-            if (value != Launcher.Settings.AdultConsent)
+            if (value != Launcher.Profile.Consent)
             {
                 RelayCommand.Async(async () =>
                 {
@@ -73,13 +72,13 @@ public sealed class PrivacyViewModel : PageViewModel
         }
     }
 
-    /// <summary>Under the switch: why it was not stored; else what off does, or that the server has none yet.</summary>
-    public string AcceptCaption => !Accepted && Launcher.Profile is { Register: RegisterState.Failed, Message: { Length: > 0 } why } ? why
+    /// <summary>Under the switch: why it was not stored; else what off does, or that it waits.</summary>
+    public string AcceptCaption => !Accepted && Launcher.Profile is { MessageIsError: true, Message: { Length: > 0 } why } ? why
         : S[Accepted ? "settings.privacy.adult_caption" : "settings.privacy.review_caption"];
 
-    /// <summary>For Settings › Online's row: accepted on the server in use.</summary>
+    /// <summary>For Settings › Online's row: accepted.</summary>
     public static bool IsAccepted(ILauncher launcher) =>
-        (launcher ?? throw new ArgumentNullException(nameof(launcher))) is { OnlineEnabled: true, Profile.SignedIn: true, Settings.AdultConsent: true };
+        (launcher ?? throw new ArgumentNullException(nameof(launcher))) .Profile is { SignedIn: true, Consent: true };
 
     private void RaiseAccept()
     {

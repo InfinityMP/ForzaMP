@@ -31,7 +31,7 @@ public sealed partial class Launcher
                     Changed = RaiseChanged,
                     Note = Note,
                     Games = ServerGameFolders,
-                    PlayerName = () => ClientConfig.ValidName(Settings.Name) ? Settings.Name : null,
+                    PlayerName = () => Profile.Name is { Length: > 0 } name ? name : null,
                     Life = _life.Token,
                 });
             }

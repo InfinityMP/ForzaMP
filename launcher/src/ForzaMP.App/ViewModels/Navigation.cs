@@ -241,7 +241,7 @@ public static class Routes
 
     /// <summary>
     /// Settings, opened on Online: where a server is chosen ("Configure online"), and with one, the
-    /// profile on it, its PIN, the privacy consent and Disconnect. <c>Shell.Navigate(Routes.SettingsOnline)</c>.
+    /// privacy policy and Disconnect. <c>Shell.Navigate(Routes.SettingsOnline)</c>.
     /// </summary>
     public const string SettingsOnline = "settings/online";
 

@@ -85,30 +85,6 @@
       </Grid>
     </Border>
 
-    <!-- ═════════ Your name ═════════ -->
-    <StackPanel Grid.Row="1" Width="980" VerticalAlignment="Center"
-                Visibility="{Binding StepName, Converter={StaticResource Conv.Visible}, ConverterParameter='=name'}">
-      <Image Source="pack://application:,,,/Assets/Art/step-name.png" Style="{StaticResource StepArt}" />
-      <TextBlock Text="{Binding S[setup.name.text]}" Style="{StaticResource Lead}" Margin="0,22,0,0" />
-      <Grid Margin="0,34,0,0">
-        <TextBox x:Name="NameBox" Text="{Binding NameText, UpdateSourceTrigger=PropertyChanged}" MaxLength="15" TextAlignment="Center" FontSize="36"
-                 input:TextEntry.Placeholder="{Binding S[setup.name.hint]}"
-                 input:TextEntry.Title="{Binding S[setup.name.title]}" input:TextEntry.Charset="Gamertag" input:TextEntry.Submitted="OnSubmitted" />
-      </Grid>
-      <TextBlock Text="{Binding NameNote}" Margin="0,18,0,0">
-        <TextBlock.Style>
-          <Style TargetType="TextBlock" BasedOn="{StaticResource Small}">
-            <Style.Triggers>
-              <DataTrigger Binding="{Binding NameIsError}" Value="True">
-                <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
-              </DataTrigger>
-            </Style.Triggers>
-          </Style>
-        </TextBlock.Style>
-      </TextBlock>
-      <TextBlock Text="{Binding S[setup.name.local]}" Style="{StaticResource Small}" FontSize="23" Margin="0,8,0,0" />
-    </StackPanel>
-
     <!-- ═════════ Your game ═════════ -->
     <Grid Grid.Row="1" Width="1180" VerticalAlignment="Center"
           Visibility="{Binding StepName, Converter={StaticResource Conv.Visible}, ConverterParameter='=game'}">
@@ -280,7 +256,7 @@
       <TextBlock Text="{Binding S[setup.online.note]}" Style="{StaticResource Small}" FontSize="24" Margin="0,22,0,0" />
     </StackPanel>
 
-    <!-- ═════════ Before you play online: the privacy component (what is kept, the server's policy, the acceptance) ═════════ -->
+    <!-- ═════════ Before you play online: the privacy component (the policy, the acceptance) ═════════ -->
     <settings:PrivacyPolicyPanel x:Name="ConsentPanel" Grid.Row="1" DataContext="{Binding Privacy}" HorizontalAlignment="Center" Width="1300" Margin="0,0,0,4"
                                  Visibility="{Binding DataContext.StepName, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource Conv.Visible}, ConverterParameter='=consent'}" />
     <!-- ═════════ Choose a server ═════════ -->
@@ -348,55 +324,53 @@
        </c:SmoothScrollViewer>
      </StackPanel>
     </Grid>
-    <!-- ═════════ Register your profile ═════════ -->
-    <StackPanel Grid.Row="1" Width="1080" VerticalAlignment="Center" DataContext="{Binding Profile}"
-                Visibility="{Binding DataContext.StepName, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource Conv.Visible}, ConverterParameter='=register'}">
-      <c:Avatar DisplayName="{Binding Name}" Width="132" Height="132" HorizontalAlignment="Center" />
-      <TextBlock Text="{Binding DataContext.RegisterText, RelativeSource={RelativeSource AncestorType=UserControl}}" Style="{StaticResource Lead}" Margin="0,24,0,0" />
-      <Grid Margin="0,30,0,0">
-        <TextBox x:Name="GamertagBox" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" MaxLength="15" TextAlignment="Center" FontSize="36"
-                 input:TextEntry.Placeholder="{Binding S[settings.profile.name_hint]}"
-                 IsEnabled="{Binding CanEdit}" input:TextEntry.Title="{Binding S[settings.profile.gamertag]}" input:TextEntry.Charset="Gamertag" />
-      </Grid>
-      <!-- the name is someone's: "it's mine" is its PIN (masked as it is typed) -->
-      <settings:PinEntry Margin="0,16,0,0" Pin="{Binding Pin}" IsRevealed="{Binding EntryRevealed}" IsEnabled="{Binding CanEdit}"
-                         Hint="{Binding S[setup.register.mine_hint]}" Title="{Binding S[settings.profile.pin_hint]}"
-                         Visibility="{Binding ShowPinEntry, Converter={StaticResource Conv.Visible}}" />
-      <TextBlock Text="{Binding Message}" Margin="0,18,0,0">
-        <TextBlock.Style>
-          <Style TargetType="TextBlock" BasedOn="{StaticResource Small}">
-            <Style.Triggers>
-              <DataTrigger Binding="{Binding MessageIsError}" Value="True">
-                <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
-              </DataTrigger>
-            </Style.Triggers>
-          </Style>
-        </TextBlock.Style>
-      </TextBlock>
-      <TextBlock Text="{Binding S[setup.register.taken_hint]}" Style="{StaticResource Small}" FontSize="24" Margin="0,6,0,0"
-                 Visibility="{Binding Taken, Converter={StaticResource Conv.Visible}}" />
-      <c:ConsoleButton Kind="Ghost" HorizontalAlignment="Center" Height="72" Margin="0,8,0,0" Content="{Binding HavePinLabel}"
-                       Command="{Binding HavePinCommand}"
-                       Visibility="{Binding ShowHavePin, Converter={StaticResource Conv.Visible}}" />
-    </StackPanel>
-
-    <!-- ═════════ Your PIN (dots until the eye, or X) ═════════ -->
-    <StackPanel Grid.Row="1" Width="1080" VerticalAlignment="Center"
-                Visibility="{Binding StepName, Converter={StaticResource Conv.Visible}, ConverterParameter='=pin'}">
-      <Image Source="pack://application:,,,/Assets/Art/step-pin.png" Style="{StaticResource StepArt}" Height="150" Margin="0,0,0,14" />
-      <TextBlock Text="{Binding PinText}" Style="{StaticResource Lead}" />
-      <Border Background="{DynamicResource Brush.Surface}" CornerRadius="14" Padding="40,30,40,34" Margin="0,24,0,0" HorizontalAlignment="Center" MinWidth="820">
-        <StackPanel HorizontalAlignment="Center">
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-            <c:Icon Data="{StaticResource Icon.Lock}" Width="34" Height="34" Foreground="{DynamicResource Brush.TextMuted}" Margin="0,0,12,0" />
-            <TextBlock Text="{Binding SavedName}" Style="{StaticResource Text.Caption}" FontSize="27" />
-          </StackPanel>
-          <settings:PinField Pin="{Binding SavedPin}" IsRevealed="{Binding PinRevealed}" DigitSize="104" Margin="0,6,0,0" />
+    <!-- ═════════ The Infinity account: Join with Discord, the code, a gamertag for a new player ═════════ -->
+    <Grid Grid.Row="1" Width="1080" VerticalAlignment="Center" DataContext="{Binding Profile}"
+          Visibility="{Binding DataContext.StepName, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource Conv.Visible}, ConverterParameter='=signin'}">
+      <!-- what the account is; why the last try failed -->
+      <StackPanel Visibility="{Binding Page, Converter={StaticResource Conv.Visible}, ConverterParameter='=start'}">
+        <Image Source="pack://application:,,,/Assets/Art/step-online.png" Style="{StaticResource StepArt}" />
+        <TextBlock Text="{Binding S[setup.sign_in.heading]}" Style="{StaticResource Text.Display}" FontSize="48" TextAlignment="Center" TextWrapping="Wrap" Margin="0,22,0,0" />
+        <TextBlock Text="{Binding S[setup.sign_in.text]}" Style="{StaticResource Lead}" FontSize="30" LineHeight="44" Margin="0,14,0,0" />
+        <TextBlock Text="{Binding Error}" Style="{StaticResource Small}" Foreground="{DynamicResource Brush.Bad}" Margin="0,22,0,0"
+                   Visibility="{Binding Error, Converter={StaticResource Conv.Visible}}" />
+        <TextBlock Text="{Binding S[setup.sign_in.note]}" Style="{StaticResource Small}" FontSize="24" Margin="0,22,0,0" />
+      </StackPanel>
+      <!-- Discord is open in the browser: the code to compare, and the address to open elsewhere -->
+      <StackPanel Visibility="{Binding Page, Converter={StaticResource Conv.Visible}, ConverterParameter='=code'}">
+        <TextBlock Text="{Binding CodeNote}" Style="{StaticResource Lead}" />
+        <Border Background="{DynamicResource Brush.Surface}" CornerRadius="14" Padding="60,34" Margin="0,30,0,0" HorizontalAlignment="Center" MinWidth="720">
+          <TextBlock Text="{Binding Code}" Style="{StaticResource Text.Display}" FontSize="96" HorizontalAlignment="Center" />
+        </Border>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,30,0,0">
+          <c:Spinner Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,14,0" />
+          <TextBlock Text="{Binding S[setup.sign_in.elsewhere]}" Style="{StaticResource Small}" FontSize="24" VerticalAlignment="Center" />
         </StackPanel>
-      </Border>
-      <TextBlock Text="{Binding S[setup.pin.note]}" Style="{StaticResource Small}" Margin="0,26,0,0" />
-    </StackPanel>
-
+        <TextBlock Text="{Binding Address}" Style="{StaticResource Small}" FontSize="24" Foreground="{DynamicResource Brush.Accent}" TextWrapping="Wrap" Margin="0,6,0,0" />
+      </StackPanel>
+      <!-- a new player's gamertag -->
+      <StackPanel Visibility="{Binding Page, Converter={StaticResource Conv.Visible}, ConverterParameter='=name'}">
+        <c:Avatar DisplayName="{Binding Gamertag}" Width="132" Height="132" HorizontalAlignment="Center" />
+        <TextBlock Text="{Binding Welcome}" Style="{StaticResource Lead}" Margin="0,24,0,0" />
+        <Grid Margin="0,30,0,0">
+          <TextBox x:Name="GamertagBox" Text="{Binding Gamertag, UpdateSourceTrigger=PropertyChanged}" MaxLength="16" TextAlignment="Center" FontSize="36"
+                   input:TextEntry.Placeholder="{Binding S[settings.profile.name_hint]}" IsEnabled="{Binding Choosing}"
+                   input:TextEntry.Title="{Binding S[setup.gamertag.title]}" input:TextEntry.Charset="Gamertag" input:TextEntry.Submitted="OnSubmitted" />
+        </Grid>
+        <TextBlock Text="{Binding GamertagNote}" Margin="0,18,0,0">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource Small}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding GamertagIsError}" Value="True">
+                  <Setter Property="Foreground" Value="{DynamicResource Brush.Bad}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <TextBlock Text="{Binding S[setup.gamertag.note]}" Style="{StaticResource Small}" FontSize="24" Margin="0,8,0,0" />
+      </StackPanel>
+    </Grid>
     <!-- ═════════ Done ═════════ -->
     <StackPanel Grid.Row="1" Width="1100" VerticalAlignment="Center"
                 Visibility="{Binding StepName, Converter={StaticResource Conv.Visible}, ConverterParameter='=done'}">

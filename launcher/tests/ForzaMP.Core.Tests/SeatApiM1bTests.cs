@@ -64,17 +64,11 @@ public sealed class SeatApiM1bTests
     }
 
     [Fact]
-    public void A_profile_keeps_its_hostKey_and_is_found_by_it()
+    public void The_last_server_is_kept_after_a_disconnect()
     {
-        var config = new ClientConfig { Settings = new LauncherSettings { Server = "http://192.168.1.20:8140", Name = "Sample", Pin = "123456" } }.Remembering()
-            .NotingHostKey("http://192.168.1.20:8140", HostKey);
-        Assert.Equal(HostKey, config.HostKeyFor("192.168.1.20:8140"));
-        var again = ClientConfig.Parse(config.ToToml());
-        Assert.Equal(HostKey, again.HostKeyFor("http://192.168.1.20:8140"));
-        Assert.Equal("123456", again.ProfileByHostKey(HostKey, "sample")?.Pin);
-        Assert.Null(again.ProfileByHostKey(HostKey, "Other"));
-        Assert.Null(again.ProfileByHostKey(null, "Sample"));
-        // a save of the same profile keeps the key
-        Assert.Equal(HostKey, again.Remembering().HostKeyFor("http://192.168.1.20:8140"));
+        var config = new ClientConfig { Settings = new LauncherSettings { Server = "http://192.168.1.20:8140" } }.Remembering();
+        var left = ClientConfig.Parse((config with { Settings = config.Settings with { Server = "" } }).Remembering().ToToml());
+        Assert.Equal("", left.Settings.Server);
+        Assert.Equal("http://192.168.1.20:8140", left.LastServer);
     }
 }

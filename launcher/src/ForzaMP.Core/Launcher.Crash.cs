@@ -191,11 +191,17 @@ public sealed partial class Launcher
         }
     }
 
-    /// <summary>What must not be in a minidump that leaves this PC: the PIN, this launcher's local token, and the session file's ticket and token.</summary>
+    /// <summary>What must not be in a minidump that leaves this PC: the account's key, this launcher's local token, and the session file's ticket and token.</summary>
     private List<string> Secrets(GameInstall? install)
     {
-        var secrets = new List<string> { Settings.Pin, Token };
-        secrets.AddRange(Config.Servers.Select(p => p.Pin));
+        var secrets = new List<string> { Token };
+        lock (_gate)
+        {
+            if (_account is { } account)
+            {
+                secrets.Add(account.Secret);
+            }
+        }
         if (install is null)
         {
             return secrets;

@@ -7,10 +7,9 @@
              Focusable="False">
   <!-- DataContext: SettingsViewModel (SettingsViewModel.Online.cs). Settings › Online, where "Configure
        Online" leads from every locked place. Without a server: "Online is off" and Connect to a Server (the
-       welcome flow's online pages). With one: the profile on it with its PIN (dots until the eye, or X); the server
-       on ONE row (its address, its status in small text, Disconnect), and right below it what else is about that
-       server: the Privacy Policy row (accepted or not; the page it opens has the policy and its acceptance), reporting a player to its host, and Connect to Another Server (the way to swap:
-       the server row itself is not a button); then the profile, the consent, and deleting the profile there. -->
+       welcome flow's online pages). With one: the server on ONE row (its address, its
+       status in small text, Disconnect), the Privacy Policy row (accepted or not), reporting a player to its host, and Connect to
+       Another Server (the server row itself is not a button). The player's account is Settings › Profile. -->
   <UserControl.Resources>
     <Style x:Key="Note" TargetType="TextBlock" BasedOn="{StaticResource Text.Caption}">
       <Setter Property="Margin" Value="20,16,20,0" />
@@ -68,27 +67,6 @@
 
     <!-- ───────── online ───────── -->
     <StackPanel Visibility="{Binding OnlineEnabled, Converter={StaticResource Conv.Visible}}">
-      <!-- the profile on this server, with its PIN -->
-      <Border Style="{StaticResource Card}" Margin="0,38,0,0" DataContext="{Binding Profile}"
-              Visibility="{Binding SignedIn, Converter={StaticResource Conv.Visible}}">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <c:Avatar DisplayName="{Binding SavedName}" Width="116" Height="116" />
-          <StackPanel Grid.Column="1" Margin="28,0,0,0" VerticalAlignment="Center">
-            <TextBlock Text="{Binding SavedName}" Style="{StaticResource Text.Title}" />
-            <TextBlock Text="{Binding S[settings.profile.signed_in]}" Style="{StaticResource Text.Caption}" />
-          </StackPanel>
-          <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="24,0,0,0">
-            <TextBlock Text="{Binding S[settings.profile.pin]}" Style="{StaticResource Text.Small}" Margin="2,0,0,2" />
-            <settings:PinField Pin="{Binding SavedPin}" IsRevealed="{Binding PinRevealed}" DigitSize="46" />
-          </StackPanel>
-        </Grid>
-      </Border>
-
       <c:SectionHeader Text="{Binding S[settings.online.server]}" ShowRule="False" />
       <Border Style="{StaticResource Card}" Padding="28,22,22,22" Margin="0,4,0,6">
         <Grid>
@@ -132,6 +110,10 @@
                            Icon="{StaticResource Icon.SignalOff}" Content="{Binding S[settings.online.disconnect]}" Command="{Binding DisconnectCommand}" />
         </Grid>
       </Border>
+      <!-- no account that works yet: the same way in as Settings › Profile -->
+      <c:SettingsRow DataContext="{Binding Profile}" Label="{Binding SignInLabel}" Kind="Chevron" Icon="{StaticResource Icon.User}"
+                     Command="{Binding SignInCommand}" Caption="{Binding SignInCaption}"
+                     Visibility="{Binding ShowSignIn, Converter={StaticResource Conv.Visible}}" />
       <!-- privacy, one row right under the server it is about: whether its policy is accepted (an icon and the word),
            and the way to the policy page, where it is read and accepted or withdrawn -->
       <c:SettingsRow Label="{Binding S[settings.privacy.policy]}" Kind="Chevron" Icon="{StaticResource Icon.Shield}"
@@ -151,26 +133,6 @@
                      Command="{Binding ReportCommand}" Caption="{Binding ReportCaption}" />
       <c:SettingsRow Label="{Binding S[settings.online.connect_other]}" Kind="Chevron" Icon="{StaticResource Icon.Signal}"
                      Command="{Binding ConnectCommand}" Caption="{Binding S[settings.online.change_caption]}" />
-      <!-- no profile on this server yet (or another gamertag is being entered) -->
-      <StackPanel DataContext="{Binding Profile}" Visibility="{Binding ShowEntry, Converter={StaticResource Conv.Visible}}">
-        <c:SectionHeader Text="{Binding S[settings.online.register]}" />
-        <settings:ProfileEntry Margin="0,26,0,0" />
-        <c:SettingsRow Label="{Binding S[settings.profile.keep]}" Value="{Binding SavedName}" Kind="Chevron" Margin="0,26,0,0"
-                       Command="{Binding CancelEditCommand}" Caption="{Binding S[settings.profile.keep_caption]}"
-                       Visibility="{Binding Editing, Converter={StaticResource Conv.Visible}}" />
-      </StackPanel>
-      <StackPanel DataContext="{Binding Profile}" Visibility="{Binding SignedIn, Converter={StaticResource Conv.Visible}}">
-        <c:SectionHeader Text="{Binding S[settings.online.profile]}" />
-        <TextBlock Text="{Binding Message}" Style="{StaticResource Note}" />
-        <c:SettingsRow Label="{Binding S[settings.profile.change]}" Kind="Chevron" Icon="{StaticResource Icon.User}" Margin="0,8,0,0"
-                       Command="{Binding EditCommand}" Caption="{Binding S[settings.profile.change_caption]}" />
-      </StackPanel>
-
-      <StackPanel DataContext="{Binding Profile}" Visibility="{Binding SignedIn, Converter={StaticResource Conv.Visible}}">
-        <c:SectionHeader Text="{Binding S[settings.profile.delete_section]}" />
-        <c:SettingsRow Label="{Binding S[settings.profile.delete]}" Icon="{StaticResource Icon.Trash}" IsDestructive="True"
-                       Command="{Binding DeleteCommand}" Caption="{Binding S[settings.privacy.delete_caption]}" />
-      </StackPanel>
       <TextBlock Text="{Binding BusyNote}" Style="{StaticResource Note}" Visibility="{Binding BusyNote, Converter={StaticResource Conv.Visible}}" />
     </StackPanel>
   </Grid>

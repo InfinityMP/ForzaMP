@@ -425,7 +425,7 @@ public sealed record SessionFile(string Server, string Name, string Launcher, st
 
 /// <summary>
 /// The seated game session as the hook reads it from the session file (SEAT_API.md §10.2). Its key is not here: it never
-/// goes to disk (a new start takes the session over with the PIN), and the hook gets it from the local API's seat answer.
+/// goes to disk (a new start takes the session over), and the hook gets it from the local API's seat answer.
 /// </summary>
 /// <param name="Game">The game id (<see cref="GameKeys"/>): the hook's <c>X-Fi-Game</c>.</param>
 /// <param name="GameBase">Where the game's requests go: <c>{GameBase}/{original host}/{path}</c>.</param>

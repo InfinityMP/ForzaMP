@@ -83,7 +83,7 @@ public sealed partial class Launcher
         {
             _stop.Set();
         }
-        await Task.WhenAny(Task.WhenAll(SignOutAsync(), SessionTask), Task.Delay(patience)).ConfigureAwait(false);
+        await Task.WhenAny(Task.WhenAll(LeaveAsync(), SessionTask), Task.Delay(patience)).ConfigureAwait(false);
     }
 
     private async Task RunSessionAsync()
@@ -121,7 +121,7 @@ public sealed partial class Launcher
         var s = Settings;
         var target = _targets.Get(s.Target);
         var install = GameFinder.Detect(target, s.Game);
-        if (ConfigProblem(s, install is not null, target.FolderHint, IsOnline(s)) is { } missing)
+        if (ConfigProblem(s, Profile, install is not null, target.FolderHint) is { } missing)
         {
             throw new LauncherException(missing);
         }
@@ -172,13 +172,14 @@ public sealed partial class Launcher
         }
         // The game being played is the X-Fi-Game of every game-scoped request: known, or PLAY stops here (never made up).
         var played = PlayedGame(gameId);
+        var who = Ident() ?? throw new LauncherException(Profile.Message ?? Strings.SignInFirst);
         var api = Api(s.Server, played.Key);
         var status = await api.StatusAsync(life).ConfigureAwait(false);
         if (!status.Serves(played.Key))
         {
             throw new LauncherException(Strings.GameNotOnServer(played.Name)); // never a refusal of the server itself (SEAT_API.md §8)
         }
-        var seat = new SeatSession(api, s.Seat, s.Name, s.Pin, Note, _clock, _options.BusyRetry, restarted: ServerRestarted);
+        var seat = new SeatSession(api, s.Seat, (fresh, cancel) => IdentityTokenAsync(who, fresh, cancel), Note, _clock, _options.BusyRetry, restarted: ServerRestarted);
         try
         {
             await SyncIntegrationAsync(force: false).ConfigureAwait(false);
@@ -206,11 +207,11 @@ public sealed partial class Launcher
                 { } g when written is { } w && w.Game == g.Game => w,
                 _ => null,
             };
-            target.WriteSession(install, new SessionFile(server, s.Name, address, Token, written, s.Slot, LauncherExe));
+            target.WriteSession(install, new SessionFile(server, who.Name, address, Token, written, s.Slot, LauncherExe));
         }
 
         Write(null);
-        // Consent, and a profile the server does not have comes back here, before the server is asked for a seat.
+        // A missing consent, or an account that was signed out, comes back here, before the server is asked for a seat.
         await PresenceTokenAsync(life).ConfigureAwait(false);
         _seat = seat;
         IGameProcess? game = null;
@@ -400,10 +401,7 @@ public sealed partial class Launcher
     /// </summary>
     private void ServerRestarted()
     {
-        lock (_gate)
-        {
-            _presence = null;
-        }
+        _presence.Forget();
         _friendsWake.Set();
     }
 

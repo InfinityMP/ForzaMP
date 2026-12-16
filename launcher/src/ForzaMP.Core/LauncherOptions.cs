@@ -22,7 +22,7 @@ public sealed record LauncherOptions
     /// <summary>client.toml (null: next to the launcher).</summary>
     public string? ConfigPath { get; init; }
 
-    /// <summary>No window: updates, registers a free name, plays, exits with the session.</summary>
+    /// <summary>No window: updates, plays, exits with the session.</summary>
     public bool Headless { get; init; }
 
     /// <summary>Start hidden in the tray (the start-up entry).</summary>
@@ -81,6 +81,12 @@ public sealed record LauncherOptions
 
     /// <summary>The well-known data folder of a server on this PC (OD-254 §3.2); null: <c>%LOCALAPPDATA%\ForzaMP\Server</c>. For tests.</summary>
     public string? ServerDataFolder { get; init; }
+
+    /// <summary>The folder of the Infinity account store (null: the user's own, shared with the other games). For tests.</summary>
+    public string? AccountsFolder { get; init; }
+
+    /// <summary>What opens a page in the browser (null: the system's own).</summary>
+    public Action<Uri>? OpenPage { get; init; }
 
     /// <summary>The game targets (null: the built-in ones, the runtime).</summary>
     public IReadOnlyList<IGameTarget>? Targets { get; init; }

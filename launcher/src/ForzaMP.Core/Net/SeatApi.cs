@@ -12,11 +12,8 @@ internal enum ApiError
     /// <summary>The game session's key is gone for good (taken over on another PC, kicked, 24 h unused): it is not taken back by itself.</summary>
     Gone,
 
-    /// <summary>The server refused for a reason the player must fix (wrong PIN, not registered, banned...).</summary>
+    /// <summary>The server refused for a reason the player must fix (no consent, banned...).</summary>
     Refused,
-
-    /// <summary>REGISTER: the name belongs to someone already.</summary>
-    Taken,
 
     /// <summary>Network or server trouble (also a server restarting or busy): retry.</summary>
     Transient,
@@ -24,7 +21,7 @@ internal enum ApiError
     /// <summary>The seat server cannot seat this name right now (gamertag in use, queue full): retry in a while.</summary>
     Busy,
 
-    /// <summary>The launcher's presence is gone (server restart, new PIN): sign in again.</summary>
+    /// <summary>The launcher's presence is gone (server restart, another account): sign in again.</summary>
     SignedOut,
 
     /// <summary>Too many tries: wait <see cref="ApiException.Seconds"/>.</summary>
@@ -60,7 +57,6 @@ internal sealed class ApiException(ApiError kind, string message, long seconds =
     public int Status { get; init; }
 
     public static ApiException Gone() => new(ApiError.Gone, Strings.SessionEnded) { Code = "SESSION_NOT_FOUND" };
-    public static ApiException Taken() => new(ApiError.Taken, Strings.Taken);
     public static ApiException SignedOut() => new(ApiError.SignedOut, Strings.SignedOut) { Code = "PRESENCE_NOT_FOUND" };
     public static ApiException Refused(string message) => new(ApiError.Refused, message);
     public static ApiException Transient(string message) => new(ApiError.Transient, message);
@@ -71,7 +67,7 @@ internal sealed class ApiException(ApiError kind, string message, long seconds =
 /// <summary>
 /// A game session (SEAT_API.md §10.2): a player in game on this server. <see cref="Seated"/> is the server's
 /// <c>state</c>, read again on every heartbeat (a seat can be lost: seated, then queued). <see cref="SessionKey"/> comes
-/// in the create answer only and lives in memory only: a new start takes the session over with the PIN.
+/// in the create answer only and lives in memory only: a new start takes the session over.
 /// </summary>
 /// <param name="Game">The game id the session is for (the <c>X-Fi-Game</c> it was made with).</param>
 /// <param name="GameBase">The origin the game's requests go to (<c>{gameBase}/{host}/{path}</c>), for the hook.</param>
@@ -112,9 +108,10 @@ internal sealed record SeatStatus(string? BootId, string Name, int SeatsTotal, i
     public bool Has(string feature) => Features.Contains(feature, StringComparer.Ordinal);
 }
 
-/// <summary>A sign-in's answer. <paramref name="PrivacyAccepted"/> null: the server does not keep consent (the launcher's own setting decides).</summary>
-/// <param name="PrivacyVersion">The server's current policy version.</param>
-/// <param name="PrivacyEnforced">The server refuses seats, friends and reports until that version is accepted.</param>
+/// <summary>A sign-in's answer at the Identity Provider.</summary>
+/// <param name="PrivacyAccepted">The player accepted the policy as it is now.</param>
+/// <param name="PrivacyVersion">The current policy version.</param>
+/// <param name="PrivacyEnforced">Friends and tokens wait for it.</param>
 internal sealed record Presence(string Token, bool? PrivacyAccepted, string? PrivacyVersion, bool PrivacyEnforced = false);
 
 internal sealed record FriendList(long Cursor, IReadOnlyList<Friend> Friends, IReadOnlyList<FriendRequest> Incoming, IReadOnlyList<FriendRequest> Outgoing);
@@ -140,14 +137,6 @@ internal sealed record JoinOutcome(LobbySeat? Seat, JoinRequest? Request);
 
 /// <summary>The invites inbox (SEAT_API.md §16.1), its times still the server's.</summary>
 internal sealed record InviteInbox(long Cursor, IReadOnlyList<Invite> Incoming, IReadOnlyList<Invite> Sent, IReadOnlyList<JoinRequest> Requests, DateTimeOffset GeneratedAt);
-
-internal enum Deleted
-{
-    Removed,
-
-    /// <summary>The server has no such profile (another server's, or deleted elsewhere).</summary>
-    Absent,
-}
 
 /// <summary>
 /// The seat API client. Every failure becomes an <see cref="ApiException"/> whose kind says what
@@ -276,9 +265,11 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             "SESSION_NOT_FOUND" => ApiException.Gone(),
             "SESSION_LAPSED" => new ApiException(ApiError.Lapsed, Strings.SeatLapsed),
             "SESSION_QUEUED" => new ApiException(ApiError.Queued, Strings.QueuedWait),
-            "PIN_WRONG" => ApiException.Refused(Strings.WrongPin),
-            "PROFILE_NOT_FOUND" => ApiException.Refused(Strings.NotRegistered),
-            "PRIVACY_REQUIRED" => ApiException.Refused(Strings.NoConsent), // the server holds no consent for the policy it has now
+            "TOKEN_INVALID" => ApiException.Transient(Strings.CouldNotSignIn), // asked again with a new token
+            "IDENTITY_UNAVAILABLE" => new ApiException(ApiError.Transient, Strings.ServerBusy, wait ?? 5),
+            "IDENTITY_LOCAL" or "AUDIENCE_NOT_ALLOWED" => ApiException.Refused(Strings.ServerNotInfinity),
+            "DISCORD_REQUIRED" => ApiException.Refused(Strings.LinkDiscordFirst),
+            "PRIVACY_REQUIRED" => ApiException.Refused(Strings.NoConsent), // no consent for the policy as it is now
             "BANNED" => ApiException.Refused(Strings.Banned),
             "NAME_TAKEN" => ApiException.Busy(Strings.InUse),
             "QUEUE_FULL" => new ApiException(ApiError.Busy, Strings.QueueFull, wait ?? 30),
@@ -406,12 +397,12 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
     // ---- game sessions (SEAT_API.md §10) ----------------------------------------------------
 
     /// <summary>
-    /// <c>POST /seat/v1/sessions</c>: a seat, or a place in the queue, for <see cref="Game"/>. With the right PIN this takes over a
-    /// session the name already holds (a new key; the old one stops working).
+    /// <c>POST /seat/v1/sessions</c>: a seat, or a place in the queue, for <see cref="Game"/>. This takes over a session the
+    /// player already holds (a new key; the old one stops working).
     /// </summary>
-    public async Task<GameSession> CreateSessionAsync(string name, string pin, CancellationToken cancel)
+    public async Task<GameSession> CreateSessionAsync(string identityToken, CancellationToken cancel)
     {
-        var (body, _) = await CallAsync(HttpMethod.Post, "/seat/v1/sessions", new { name, pin }, null, Timeout, cancel, scoped: true).ConfigureAwait(false);
+        var (body, _) = await CallAsync(HttpMethod.Post, "/seat/v1/sessions", new { identityToken }, null, Timeout, cancel, scoped: true).ConfigureAwait(false);
         if (ParseSession(body, Game!) is not { SessionKey: { Length: > 0 } } session)
         {
             throw ApiException.Transient(Strings.BadAnswerWhy("not a game session"));
@@ -437,6 +428,10 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
         }
         throw Failure(status, body, headers);
     }
+
+    /// <summary><c>PUT /seat/v1/sessions/{id}/identity</c>: a newer token of the same player, so the server can keep asking about them.</summary>
+    public Task IdentityAsync(string sessionId, string key, string identityToken, CancellationToken cancel) =>
+        FriendlyAsync(HttpMethod.Put, $"/seat/v1/sessions/{Uri.EscapeDataString(sessionId)}/identity", new { identityToken }, key, Timeout, cancel, scoped: true);
 
     /// <summary>Ends the session. Best effort: an unheard session gives its seat up by itself.</summary>
     public async Task EndSessionAsync(string sessionId, string key)
@@ -488,82 +483,34 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
 
     // ---- profiles -------------------------------------------------------------------------
 
-    /// <summary>Is <paramref name="name"/> registered (or reserved)?</summary>
-    public async Task<(bool Registered, bool Reserved)> ProfileAsync(string name, CancellationToken cancel)
-    {
-        var (_, v, _) = await SendAsync(HttpMethod.Get, $"/seat/v1/profiles/{Uri.EscapeDataString(name)}", null, null, Timeout, cancel).ConfigureAwait(false);
-        if (v is null)
-        {
-            throw ApiException.Transient(Strings.BadAnswer);
-        }
-        return (v.At("registered").Bool() ?? false, v.At("reserved").Bool() ?? false);
-    }
-
     /// <summary>
-    /// Deletes the profile (needs its PIN); the name becomes free. A profile the server does not
-    /// have is as good as deleted; a wrong PIN and server trouble are errors.
+    /// Erases what this server keeps of the player; the account itself is the Identity Provider's. A player the server
+    /// does not have is as good as erased.
     /// </summary>
-    public async Task<Deleted> DeleteProfileAsync(string name, string pin, CancellationToken cancel)
+    public async Task DeleteProfileAsync(string name, string identityToken, CancellationToken cancel)
     {
-        var (status, v, headers) = await SendAsync(HttpMethod.Delete, $"/seat/v1/profiles/{Uri.EscapeDataString(name)}", new { pin }, null, Timeout, cancel).ConfigureAwait(false);
-        if (Ok(status))
+        var (status, v, headers) = await SendAsync(HttpMethod.Delete, $"/seat/v1/profiles/{Uri.EscapeDataString(name)}", new { identityToken }, null, Timeout, cancel).ConfigureAwait(false);
+        if (!Ok(status) && status != HttpStatusCode.NotFound)
         {
-            return Deleted.Removed;
+            throw Failure(status, v, headers);
         }
-        return (v.At("error").At("code").Str() ?? "") switch
-        {
-            "PROFILE_NOT_FOUND" => Deleted.Absent,
-            "" when status == HttpStatusCode.NotFound => Deleted.Absent,
-            _ => throw Failure(status, v, headers),
-        };
-    }
-
-    /// <summary>Registers <paramref name="name"/>; returns its PIN.</summary>
-    public Task<string> RegisterAsync(string name, CancellationToken cancel) => RegisterWithAsync(name, null, cancel);
-
-    /// <summary>
-    /// Registers <paramref name="name"/> again with the PIN this launcher already has (the name was
-    /// deleted or reset on the server, or was never on it). Returns the PIN the server registered.
-    /// </summary>
-    public Task<string> RestoreAsync(string name, string pin, CancellationToken cancel) => RegisterWithAsync(name, pin, cancel);
-
-    private async Task<string> RegisterWithAsync(string name, string? pin, CancellationToken cancel)
-    {
-        object body = pin is null ? new { name } : new { name, pin };
-        var (status, v, headers) = await SendAsync(HttpMethod.Post, "/seat/v1/profiles", body, null, Timeout, cancel).ConfigureAwait(false);
-        if (Ok(status) && v.At("pin").Str() is { } got)
-        {
-            return got;
-        }
-        // A reserved gamertag is also someone's (the admin registered it for them): ask for its
-        // PIN the same way. A reserved one never registered fails at sign-in.
-        if (v.At("error").At("code").Str() is "NAME_REGISTERED" or "NAME_RESERVED")
-        {
-            throw ApiException.Taken();
-        }
-        throw Ok(status) ? ApiException.Transient(Strings.BadAnswer) : Failure(status, v, headers);
     }
 
     // ---- launcher presence and friends (no seat) ------------------------------------------
 
-    /// <summary>
-    /// Signs the launcher in (no seat): the presence token, and what the server holds of the
-    /// player's consent (<c>privacyAccepted</c>, <c>privacyVersion</c>).
-    /// </summary>
-    public async Task<Presence> PresenceAsync(string name, string pin, CancellationToken cancel)
+    /// <summary>Signs the launcher in (no seat): the presence token.</summary>
+    public async Task<string> PresenceAsync(string identityToken, CancellationToken cancel)
     {
-        var v = await FriendlyAsync(HttpMethod.Post, "/seat/v1/presence", new { name, pin }, null, Timeout, cancel).ConfigureAwait(false);
-        return new Presence(v.At("token").Str() ?? throw ApiException.Transient(Strings.BadAnswer), v.At("privacyAccepted").Bool(), v.At("privacyVersion").Str(),
-            v.At("privacyEnforced").Bool() ?? false);
+        var v = await FriendlyAsync(HttpMethod.Post, "/seat/v1/presence", new { identityToken }, null, Timeout, cancel).ConfigureAwait(false);
+        return v.At("token").Str() ?? throw ApiException.Transient(Strings.BadAnswer);
     }
 
     /// <summary>The largest privacy policy the launcher reads.</summary>
     public const int MaxPrivacyBytes = 256 * 1024;
 
     /// <summary>
-    /// The server's own privacy policy (<c>GET /privacy</c>, Markdown, no sign-in), or null when the
-    /// server has none to give (older than it, or anything that is not Markdown text): the caller
-    /// then shows the project's policy link. Network trouble is an <see cref="ApiException"/>.
+    /// The privacy policy served there (<c>GET /privacy</c>, Markdown, no sign-in), or null when it is anything that is not
+    /// Markdown text. Network trouble is an <see cref="ApiException"/>.
     /// </summary>
     public async Task<(string Markdown, string Version)?> PrivacyTextAsync(CancellationToken cancel)
     {
@@ -607,27 +554,6 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
         {
             throw ApiException.Transient(Strings.CannotReach(e.InnerException?.Message ?? e.Message));
         }
-    }
-
-    /// <summary>
-    /// Stores the player's consent on the server (<c>PUT /seat/v1/privacy</c>): accepted, with the
-    /// version (sha256) of the policy the launcher showed, or withdrawn. False: the server has no
-    /// such route, so the launcher's own setting is all there is.
-    /// </summary>
-    public async Task<bool> PrivacyPutAsync(string token, bool accepted, string? version, CancellationToken cancel)
-    {
-        object body = accepted ? new { accepted, version = version ?? "" } : new { accepted };
-        var (status, v, headers) = await SendAsync(HttpMethod.Put, "/seat/v1/privacy", body, token, Timeout, cancel).ConfigureAwait(false);
-        if (Ok(status))
-        {
-            return true;
-        }
-        var code = v.At("error").At("code").Str() ?? "";
-        if (status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed && code.Length == 0)
-        {
-            return false;
-        }
-        throw code == "PRIVACY_VERSION" ? new ApiException(ApiError.Refused, Strings.PrivacyChanged) { Code = code } : Failure(status, v, headers); // the policy changed since it was shown: read it again
     }
 
     /// <summary>The launcher quits: friends see it offline at once. Best effort, short.</summary>
@@ -943,21 +869,7 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
     public Task DeclineInviteAsync(string token, string inviteId, CancellationToken cancel) =>
         FriendlyAsync(HttpMethod.Post, $"/seat/v1/invites/{Uri.EscapeDataString(inviteId)}/decline", null, token, Timeout, cancel, scoped: true);
 
-    // ---- friends' actions, reports ----------------------------------------------------------
-
-    /// <summary>Asks <paramref name="name"/> to be friends; "pending" or "accepted" (they had asked).</summary>
-    public async Task<(string Name, string State)> FriendRequestAsync(string token, string name, CancellationToken cancel)
-    {
-        var v = await FriendlyAsync(HttpMethod.Post, "/seat/v1/friends", new { name }, token, Timeout, cancel).ConfigureAwait(false);
-        return (v.At("name").Str() ?? name, v.At("state").Str() ?? "pending");
-    }
-
-    public Task FriendAcceptAsync(string token, string name, CancellationToken cancel) =>
-        FriendlyAsync(HttpMethod.Post, $"/seat/v1/friends/{Uri.EscapeDataString(name)}/accept", null, token, Timeout, cancel);
-
-    /// <summary>Reject, cancel or unfriend.</summary>
-    public Task FriendRemoveAsync(string token, string name, CancellationToken cancel) =>
-        FriendlyAsync(HttpMethod.Delete, $"/seat/v1/friends/{Uri.EscapeDataString(name)}", null, token, Timeout, cancel);
+    // ---- reports ----------------------------------------------------------
 
     /// <summary>This profile's report waiting for review, if any.</summary>
     public async Task<OpenReport?> ReportAsync(string token, CancellationToken cancel) =>

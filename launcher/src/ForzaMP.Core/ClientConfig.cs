@@ -7,23 +7,20 @@ using Tomlyn.Model;
 namespace ForzaMP.Core;
 
 /// <summary>
-/// client.toml: the one human-facing file, shared with the Rust launcher (same place, same keys,
-/// same defaults), so a player can go back and forth between the two. It is the window's
-/// <see cref="LauncherSettings"/> plus the server profiles. A <c>[voice]</c> table left by an older launcher is skipped.
+/// client.toml: the one human-facing file. It is the window's <see cref="LauncherSettings"/> plus what no page sets. Nothing
+/// of the player's account is in it (<see cref="Identity.AccountStore"/>); what an older launcher left there is skipped.
 /// </summary>
 internal sealed record ClientConfig
 {
-    /// <summary>The project's own server. Not a default any more: a fresh install is offline until the player chooses a server.</summary>
     private const string Header = "# forzamp launcher settings (edited by the launcher window).\n# Guide: https://github.com/InfinityMP/ForzaMP#readme\n\n";
 
     public LauncherSettings Settings { get; init; } = new();
 
-    /// <summary>
-    /// The profile on every server this launcher registered or signed in on (<c>[servers."address"]</c>,
-    /// the most recently used last): switching servers, or disconnecting, never loses a PIN.
-    /// <see cref="LauncherSettings.Pin"/> is the one of the server in use.
-    /// </summary>
-    public IReadOnlyList<ServerProfile> Servers { get; init; } = [];
+    /// <summary>The server in use, or the one left last: what "Connect" offers again.</summary>
+    public string LastServer { get; init; } = "";
+
+    /// <summary>The Identity Provider (<c>identity</c>); "": <see cref="Identity.IdentityApi.Official"/>. Another one only for tests.</summary>
+    public string Identity { get; init; } = "";
 
     /// <summary>The online server list's address (<c>directory</c>); "": <see cref="Net.ServerDirectory.DefaultUrl"/>.</summary>
     public string Directory { get; init; } = "";
@@ -38,62 +35,8 @@ internal sealed record ClientConfig
     /// <summary>The same server, however it was typed (scheme, trailing slash, letter case).</summary>
     public static bool SameServer(string a, string b) => string.Equals(ServerBase(a), ServerBase(b), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The PIN kept for <paramref name="name"/> on <paramref name="server"/>, or "" (a PIN belongs to one name on one server).</summary>
-    public string PinFor(string server, string name) =>
-        Servers.FirstOrDefault(p => SameServer(p.Server, server) && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Pin ?? "";
-
-    /// <summary>Whether the consent was given for <paramref name="name"/> on <paramref name="server"/> (false for a server or a name not seen before).</summary>
-    public bool ConsentFor(string server, string name) =>
-        Servers.FirstOrDefault(p => SameServer(p.Server, server) && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Consent ?? false;
-
-    /// <summary>
-    /// The settings' own profile (server + name + PIN, when all three are there) written into
-    /// <see cref="Servers"/>, as the last entry. Every load and save goes through it: it is also
-    /// how the old single <c>pin</c> becomes the profile of the server it was used on.
-    /// </summary>
-    public ClientConfig Remembering()
-    {
-        var s = Settings;
-        var server = ServerBase(s.Server);
-        if (server.Length == 0 || !ValidName(s.Name) || !ValidPin(s.Pin))
-        {
-            return this;
-        }
-        // the server's hostKey stays with its profile (SERVER.md §3.1), whatever name or PIN is used there now
-        var entry = new ServerProfile(server, s.Name, s.Pin, s.AdultConsent, HostKeyFor(server));
-        if (Servers.Count > 0 && Servers[^1] == entry)
-        {
-            return this;
-        }
-        return this with { Servers = [.. Servers.Where(p => !SameServer(p.Server, server)), entry] };
-    }
-
-    /// <summary>The <c>hostKey</c> last seen at <paramref name="server"/> (SERVER.md §3.1), or null.</summary>
-    public string? HostKeyFor(string server) => Servers.FirstOrDefault(p => SameServer(p.Server, server))?.HostKey;
-
-    /// <summary>
-    /// The profile kept for the server whose <c>hostKey</c> is <paramref name="hostKey"/> with the gamertag
-    /// <paramref name="name"/>, wherever it was reached (SERVER.md §3.1: one server at a LAN address and a public one is one
-    /// server); null when none.
-    /// </summary>
-    public ServerProfile? ProfileByHostKey(string? hostKey, string name) => hostKey is { Length: > 0 }
-        ? Servers.LastOrDefault(p => p.HostKey == hostKey && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
-        : null;
-
-    /// <summary>Keeps <paramref name="hostKey"/> with the profile of <paramref name="server"/> (no profile there yet: nothing changes).</summary>
-    public ClientConfig NotingHostKey(string server, string hostKey) =>
-        Servers.Any(p => SameServer(p.Server, server) && p.HostKey != hostKey)
-            ? this with { Servers = [.. Servers.Select(p => SameServer(p.Server, server) ? p with { HostKey = hostKey } : p)] }
-            : this;
-
-    /// <summary>Forgets the profile kept for a server (it was deleted there).</summary>
-    public ClientConfig Forgetting(string server) => this with { Servers = [.. Servers.Where(p => !SameServer(p.Server, server))] };
-
-    /// <summary>The server's and the game's gamertag rule (<see cref="Gamertag.Valid"/>).</summary>
-    public static bool ValidName(string name) =>
-        Gamertag.Valid(name);
-
-    public static bool ValidPin(string pin) => pin is { Length: 6 } && pin.All(char.IsAsciiDigit);
+    /// <summary>The server in use is the last one, until another is.</summary>
+    public ClientConfig Remembering() => Settings.Server.Length > 0 && Settings.Server != LastServer ? this with { LastServer = Settings.Server } : this;
 
     /// <summary>
     /// The server as a base URL: a bare <c>host:port</c> means http (a LAN server), and no
@@ -170,8 +113,6 @@ internal sealed record ClientConfig
         var settings = new LauncherSettings
         {
             Server = ServerBase(Str(t, "server", "")),
-            Name = Str(t, "name", ""),
-            Pin = PinVault.Reveal(Str(t, "pin", "")),
             Target = Str(t, "target", d.Target),
             Game = Str(t, "game", ""),
             Launch = launch,
@@ -183,8 +124,6 @@ internal sealed record ClientConfig
             LaunchCommand = Str(t, "launch_command", ""),
 
             Patch = Bool(t, "patch", true),
-
-            AdultConsent = Bool(t, "adult_consent", false),
             Background = new BackgroundSettings
             {
                 CloseToTray = Bool(bg, "close_to_tray", true),
@@ -205,27 +144,13 @@ internal sealed record ClientConfig
             },
             Picker = PickerOf(Table(t, "picker")),
         };
-        var servers = new List<ServerProfile>();
-        if (Table(t, "servers") is { } table)
-        {
-            foreach (var (address, value) in table)
-            {
-                if (value is TomlTable row && ServerBase(address) is { Length: > 0 } server && ValidPin(PinVault.Reveal(Str(row, "pin", "")))
-                    && !servers.Any(p => SameServer(p.Server, server)))
-                {
-                    servers.Add(new ServerProfile(server, Str(row, "name", ""), PinVault.Reveal(Str(row, "pin", "")), Bool(row, "consent", false),
-                        Str(row, "host_key", "") is { Length: > 0 } hostKey ? hostKey : null));
-                }
-            }
-        }
-
         var host = Table(t, "server_host");
         var managed = new List<global::ForzaMP.Core.Servers.RemoteServerEntry>();
         foreach (var row in Rows(t, "managed_servers"))
         {
             if (ServerBase(Str(row, "address", "")) is { Length: > 0 } address && !managed.Any(m => SameServer(m.Address, address)))
             {
-                managed.Add(new global::ForzaMP.Core.Servers.RemoteServerEntry(address, Str(row, "name", ""), PinVault.RevealToken(Str(row, "token", "")), Bool(row, "plain_http_ok", false)));
+                managed.Add(new global::ForzaMP.Core.Servers.RemoteServerEntry(address, Str(row, "name", ""), Vault.RevealToken(Str(row, "token", "")), Bool(row, "plain_http_ok", false)));
             }
         }
         var serverAdmin = new global::ForzaMP.Core.Servers.ServerAdminConfig
@@ -236,7 +161,8 @@ internal sealed record ClientConfig
         };
         return new ClientConfig
         {
-            Servers = servers,
+            LastServer = ServerBase(Str(t, "last_server", "")),
+            Identity = Str(t, "identity", ""),
             Directory = Str(t, "directory", ""),
             ServerAdmin = serverAdmin,
             Settings = settings,
@@ -270,8 +196,14 @@ internal sealed record ClientConfig
         {
             Line(b, "directory", Directory); // only when another one than the default is set
         }
-        Line(b, "name", s.Name);
-        Line(b, "pin", PinVault.Protect(s.Pin));
+        if (LastServer.Length > 0 && LastServer != s.Server)
+        {
+            Line(b, "last_server", LastServer);
+        }
+        if (Identity.Length > 0)
+        {
+            Line(b, "identity", Identity);
+        }
         Line(b, "target", s.Target);
         Line(b, "game", s.Game);
         Line(b, "launch", s.Launch);
@@ -286,7 +218,6 @@ internal sealed record ClientConfig
         Line(b, "launch_command", s.LaunchCommand);
 
         Line(b, "patch", s.Patch);
-        Line(b, "adult_consent", s.AdultConsent);
 
         b.Append("\n[background]\n");
         Line(b, "close_to_tray", s.Background.CloseToTray);
@@ -329,26 +260,14 @@ internal sealed record ClientConfig
             b.Append("\n[[managed_servers]]\n");
             Line(b, "address", m.Address);
             Line(b, "name", m.Name);
-            Line(b, "token", PinVault.ProtectToken(m.Token));
+            Line(b, "token", Vault.ProtectToken(m.Token));
             Line(b, "plain_http_ok", m.PlainHttpAccepted);
-        }
-        // The profile on each server (the top-level `pin` stays the one of `server`, as the Rust launcher reads it).
-        foreach (var p in Servers)
-        {
-            b.Append("\n[servers.").Append(Quote(p.Server)).Append("]\n");
-            Line(b, "name", p.Name);
-            Line(b, "pin", PinVault.Protect(p.Pin));
-            Line(b, "consent", p.Consent);
-            if (p.HostKey is { Length: > 0 } hostKey)
-            {
-                Line(b, "host_key", hostKey); // public: the server's recognition key (SERVER.md §3.1), never a secret
-            }
         }
         return b.ToString();
     }
 
     public bool SameAs(ClientConfig other) =>
-        Settings == other.Settings && Directory == other.Directory && Servers.SequenceEqual(other.Servers) && ServerAdmin.Same(other.ServerAdmin);
+        Settings == other.Settings && Directory == other.Directory && LastServer == other.LastServer && Identity == other.Identity && ServerAdmin.Same(other.ServerAdmin);
 
     private static void Line(StringBuilder b, string key, string value) => b.Append(key).Append(" = ").Append(Quote(value)).Append('\n');
 
@@ -439,25 +358,15 @@ internal sealed record ClientConfig
     }
 }
 
-/// <summary>
-/// The profile kept for one server: the gamertag registered there, its PIN, and whether the
-/// consent was given for that server (each server has its own policy; one that keeps consent
-/// itself says so again at every sign-in). <paramref name="HostKey"/> (M1b, SERVER.md §3.1): the server's recognition key as
-/// last seen there, so the same server reached at another address is known again; null before an M1b server said one.
-/// </summary>
-internal sealed record ServerProfile(string Server, string Name, string Pin, bool Consent = false, string? HostKey = null);
-
 /// <summary>The gamertag rule shared by the window and the core.</summary>
 public static class Gamertag
 {
-    /// <summary>The longest gamertag: the game's own limit, which the server enforces too (NAME_INVALID beyond it).</summary>
-    public const int MaxLength = 15;
+    public const int MaxLength = 16;
 
-    /// <summary>1-15 ASCII letters or digits, the first a letter (the game's rule; the server compares names case-insensitively).</summary>
-    public static bool Valid(string? name) =>
-        name is { Length: >= 1 and <= MaxLength } && char.IsAsciiLetter(name[0]) && name.All(char.IsAsciiLetterOrDigit);
+    /// <summary>What a new gamertag may be: 3 to 16 ASCII letters, digits, <c>_</c> or <c>-</c>.</summary>
+    public static bool Valid(string? name) => Identity.InfinityAccount.ValidName(name);
 
-    /// <summary>Another player's gamertag: the rule above, or an Identity Provider's (up to 16 characters, also <c>_</c> and <c>-</c>).</summary>
+    /// <summary>Another player's gamertag: as above, or one from before that rule.</summary>
     public static bool Known(string? name) =>
         name is { Length: >= 1 and <= 16 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 }

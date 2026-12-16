@@ -35,7 +35,8 @@ internal abstract record SignInStep
 }
 
 /// <summary>A token that lets the player in on one server.</summary>
-internal sealed record IdentityToken(string Value, DateTimeOffset ExpiresAt)
+/// <param name="RenewAfter">A server that still has the player asks for a newer one by then: 60 % of its life.</param>
+internal sealed record IdentityToken(string Value, TimeSpan RenewAfter)
 {
     public override string ToString() => "IdentityToken";
 }
@@ -89,7 +90,8 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
     {
         var text = code switch
         {
-            "PIN_WRONG" or "PROFILE_NOT_FOUND" => Strings.SignInAgain, // this device was signed out, or the gamertag is gone
+            "FRIEND_UNKNOWN" => Strings.NoSuchGamertag,
+            "PRIVACY_VERSION" => Strings.PrivacyChanged, // the policy changed since it was shown: read it again
             "NAME_INVALID" => Strings.GamertagRule,
             "NAME_REGISTERED" or "NAME_RESERVED" => Strings.GamertagTaken,
             "CREATE_WAIT" => Strings.GamertagWait(seconds),
@@ -157,9 +159,17 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
     // ---- the signed-in account --------------------------------------------------------------
 
     /// <summary>Signs this launcher in: online for friends from now on. The token is what every call below takes.</summary>
-    public async Task<Presence> PresenceAsync(InfinityAccount account, CancellationToken cancel)
+    public async Task<Presence> PresenceAsync(string name, string secret, CancellationToken cancel)
     {
-        var v = await CallAsync(HttpMethod.Post, "/presence", new { name = account.Name, pin = account.Secret }, null, cancel).ConfigureAwait(false);
+        JsonElement? v;
+        try
+        {
+            v = await CallAsync(HttpMethod.Post, "/presence", new { name, pin = secret }, null, cancel).ConfigureAwait(false);
+        }
+        catch (ApiException e) when (e.Code is "PIN_WRONG" or "PROFILE_NOT_FOUND")
+        {
+            throw new ApiException(ApiError.Refused, Strings.SignInAgain) { Code = e.Code, Status = e.Status }; // this device was signed out, or the gamertag is gone
+        }
         return new Presence(v.At("token").Str() ?? throw BadAnswer(), v.At("privacyAccepted").Bool(), v.At("privacyVersion").Str(),
             v.At("privacyEnforced").Bool() ?? false);
     }
@@ -181,10 +191,31 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
     public async Task<IdentityToken> TokenAsync(string token, string audience, CancellationToken cancel)
     {
         var v = await CallAsync(HttpMethod.Post, "/tokens", new { aud = audience }, token, cancel).ConfigureAwait(false);
-        return v.At("token").Str() is { Length: > 0 } value && v.At("expiresAt").Long() is { } until and > 0 and < 253_402_300_800
-            ? new(value, DateTimeOffset.FromUnixTimeSeconds(until))
-            : throw BadAnswer();
+        return v.At("token").Str() is { Length: > 0 } value ? new(value, Life(value) * 0.6) : throw BadAnswer();
     }
+
+    /// <summary>How long a token lives, by its own two times: this computer's clock may be wrong. Ten minutes when it does not say.</summary>
+    internal static TimeSpan Life(string token)
+    {
+        var usual = TimeSpan.FromMinutes(10);
+        if (token.Split('.') is not [_, var payload, ..])
+        {
+            return usual;
+        }
+        try
+        {
+            var v = Json.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(payload));
+            return v.At("exp").Long() - v.At("iat").Long() is { } seconds and >= 30 and <= 86_400 ? TimeSpan.FromSeconds(seconds) : usual;
+        }
+        catch (FormatException)
+        {
+            return usual;
+        }
+    }
+
+    /// <summary>Signs a device out for good: its key stops working everywhere.</summary>
+    public Task DeviceRemoveAsync(string token, string device, CancellationToken cancel) =>
+        CallAsync(HttpMethod.Delete, $"/devices/{Uri.EscapeDataString(device)}", null, token, cancel);
 
     /// <summary>What friends see: the game, the server, and whether they may join.</summary>
     public Task ActivityAsync(string token, string game, string server, bool joinable, CancellationToken cancel) =>
@@ -197,8 +228,21 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
         CallAsync(HttpMethod.Put, "/privacy", accepted ? new { accepted, version = version ?? "" } : (object)new { accepted }, token, cancel);
 
     /// <summary>Deletes the gamertag from the whole network; the name becomes free.</summary>
-    public Task DeleteAsync(InfinityAccount account, CancellationToken cancel) =>
-        CallAsync(HttpMethod.Delete, $"/profiles/{Uri.EscapeDataString(account.Name)}", new { pin = account.Secret }, null, cancel);
+    public async Task DeleteAsync(InfinityAccount account, CancellationToken cancel)
+    {
+        try
+        {
+            await CallAsync(HttpMethod.Delete, $"/profiles/{Uri.EscapeDataString(account.Name)}", new { pin = account.Secret }, null, cancel).ConfigureAwait(false);
+        }
+        catch (ApiException e) when (e.Code == "PROFILE_NOT_FOUND")
+        {
+            // gone already
+        }
+        catch (ApiException e) when (e.Code == "PIN_WRONG")
+        {
+            throw new ApiException(ApiError.Refused, Strings.SignInAgain) { Code = e.Code, Status = e.Status };
+        }
+    }
 
     // ---- friends ----------------------------------------------------------------------------
 

@@ -47,6 +47,8 @@ public sealed partial class Launcher
         var life = _life.Token;
         _ = Task.Run(RefreshCrashes, CancellationToken.None); // a crash from before this start, not answered yet
         _ = Task.Run(() => StatusLoopAsync(life), CancellationToken.None);
+        _ = Task.Run(() => AccountLoopAsync(life), CancellationToken.None);
+        _ = Task.Run(() => NetworkFriendsLoopAsync(life), CancellationToken.None);
         _ = Task.Run(() => FriendsLoopAsync(life), CancellationToken.None);
         _ = Task.Run(() => LobbyLoopAsync(life), CancellationToken.None);
         _ = Task.Run(() => InvitesLoopAsync(life), CancellationToken.None);
@@ -175,10 +177,6 @@ public sealed partial class Launcher
                         Protocol = status.Protocol,
                         HostKey = status.HostKey,
                     };
-                    if (status.HostKey is { } hostKey)
-                    {
-                        NoteHostKey(s.Server, hostKey);
-                    }
                     // A new bootId: the server restarted and forgot every presence. Sign in again (a game session is kept).
                     if (status.BootId is { Length: > 0 } boot)
                     {

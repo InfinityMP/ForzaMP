@@ -69,10 +69,10 @@ public enum CheckActionKind
     /// <summary>Settings › Online: choose or change the server.</summary>
     ChooseServer,
 
-    /// <summary>Settings › Online: the gamertag and its PIN (the welcome flow when it never ran).</summary>
+    /// <summary>Settings › Online: sign in with Discord (the welcome flow when it never ran).</summary>
     SignIn,
 
-    /// <summary>Settings › Online: the server's privacy policy and the consent.</summary>
+    /// <summary>Settings › Online: the privacy policy and the consent.</summary>
     ReviewPrivacy,
 
     /// <summary>Settings › Game.</summary>
@@ -392,16 +392,12 @@ public sealed class PlayChecklist : IEquatable<PlayChecklist>
         {
             return Row(CheckId.Online, title, Strings.T("core.check.online.off"), CheckState.NotApplicable, Act(CheckActionKind.ChooseServer, "core.check.do.server"));
         }
-        // The order of the flow (Launcher.ConfigProblem): a gamertag, its PIN, then the consent that server keeps.
-        if (!ClientConfig.ValidName(s.Name))
+        // The order of the flow (Launcher.ConfigProblem): an account, then the consent.
+        if (!f.Profile.SignedIn)
         {
-            return Row(CheckId.Online, title, Strings.PickGamertag, CheckState.Needed, Act(CheckActionKind.SignIn, "core.check.do.sign_in"));
+            return Row(CheckId.Online, title, f.Profile is { Name.Length: > 0, Message: { } why } ? why : Strings.SignInFirst, CheckState.Needed, Act(CheckActionKind.SignIn, "core.check.do.sign_in"));
         }
-        if (!ClientConfig.ValidPin(s.Pin))
-        {
-            return Row(CheckId.Online, title, Strings.NeedPin, CheckState.Needed, Act(CheckActionKind.SignIn, "core.check.do.sign_in"));
-        }
-        if (!s.AdultConsent)
+        if (!f.Profile.Consent)
         {
             return Row(CheckId.Online, title, Strings.NoConsent, CheckState.Needed, Act(CheckActionKind.ReviewPrivacy, "core.check.do.privacy"));
         }
@@ -410,7 +406,7 @@ public sealed class PlayChecklist : IEquatable<PlayChecklist>
         {
             ServerState.Offline => Row(CheckId.Online, title, Strings.F("core.check.online.unreachable", ("server", server)), CheckState.Needed, Act(CheckActionKind.ChooseServer, "core.check.do.other_server")),
             ServerState.Checking or ServerState.NotAsked => new CheckItem(CheckId.Online, title, Strings.F("core.check.online.checking", ("server", server)), CheckState.Working),
-            _ => Row(CheckId.Online, title, Strings.F("core.check.online.ok", ("server", server), ("name", s.Name)), CheckState.Ok),
+            _ => Row(CheckId.Online, title, Strings.F("core.check.online.ok", ("server", server), ("name", f.Profile.Name)), CheckState.Ok),
         };
     }
 }
@@ -419,6 +415,7 @@ public sealed class PlayChecklist : IEquatable<PlayChecklist>
 /// <param name="PlayProblem">What blocks PLAY as the launcher found it (its settings, the game's gates, the local API, the files).</param>
 public sealed record ChecklistFacts(
     LauncherSettings Settings,
+    ProfileView Profile,
     ServerView Server,
     GameView Game,
     RuntimeView Runtime,

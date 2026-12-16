@@ -236,6 +236,6 @@ public sealed partial class OverlayViewModel
         }
     }
 
-    /// <summary>Report Abuse, with the name filled in (registered and 18+ only, as in Settings › Online).</summary>
+    /// <summary>Report Abuse, with the name filled in (signed in and 18+ only, as in Settings › Online).</summary>
     public ICommand ReportPlayerCommand { get; private set; } = null!;
 }

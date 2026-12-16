@@ -116,7 +116,7 @@ public sealed class SessionLog : IDisposable
     }
 
     /// <summary>
-    /// Masks what must never reach a log: <c>mkw1.</c> tickets, 64-hex tokens, and a 6-digit PIN
+    /// Masks what must never reach a log: <c>mkw1.</c> tickets, 64-hex tokens, the Infinity account's device key and tokens, and a 6-digit PIN
     /// on a line that mentions "pin".
     /// </summary>
     public static string Redact(string text)
@@ -130,6 +130,14 @@ public sealed class SessionLog : IDisposable
             if (word.StartsWith("mkw1.", StringComparison.Ordinal))
             {
                 o.Append("mkw1.<redacted>");
+            }
+            else if (word.StartsWith("nplnid1.", StringComparison.Ordinal))
+            {
+                o.Append("nplnid1.<redacted>");
+            }
+            else if (Identity.InfinityAccount.IsDeviceKey(word.Trim('.', '-', '_')))
+            {
+                o.Append("<device key>");
             }
             else if (word.Length >= 64 && word.All(char.IsAsciiHexDigit))
             {
