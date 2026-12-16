@@ -13,7 +13,7 @@ crate: serde only, so the launcher and its Windows build can depend on it.
 | `accounts` | ACCOUNTS.md §2, §4.1, §5: `/launcher/v1` bodies (`TokenGrant`, `SignInResult`, `LauncherAccountCreate`, `LegacyLink`, `Me`, ...); the withdrawn pre-OD-20 shapes stay, marked, until LAU-M2 |
 | `portal` | PORTAL_API.md §3: `PortalSignIn`, `PortalSignInResult`, `Viewer`, `PortalAccountCreate`, ... |
 | `saves` | SAVES_API.md §3-§4 |
-| `registry` | REGISTRY_API.md (OD-253): the VM registry, friends, presence, events, R1 handout |
+| `registry` | REGISTRY_API.md (OD-253): XUIDs and profile ids, the lobby events |
 | `lobby` | LOBBY_API.md (OD-253): VM lobbies, join requests, grants (claims v2), Official Lobbies |
 | `local`, `pool` | LOCAL_SERVER.md (OD-253): the local server's control routes, launch ticket v2, pool rows |
 | `routes` | Every path above |

@@ -13,9 +13,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Passwords of a `local` instance's built-in sign-in (OD-122): Argon2id, PHC strings. The salt
-# comes from `random_bytes`, so no getrandom feature of its own.
-argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 base64 = "=0.22.1"
 # Wire instants in token claims and the launch ticket's wire form (a leaf: serde only).
 fi-protocol = { path = "../fi-protocol" }

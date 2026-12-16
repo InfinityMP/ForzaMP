@@ -27,7 +27,7 @@ fn with_relay() -> T {
     .to_string();
     let settings = Settings {
         relays: fi_lobby::relays::parse(&relays).unwrap(),
-        ..Settings::default()
+        ..settings()
     };
     let app = App::new(
         Registry::open_in_memory().unwrap(),
@@ -48,7 +48,7 @@ fn with_relay() -> T {
 async fn seated(t: &T) -> (String, String, String, String) {
     let host = t.player("Hosty", 1).await;
     let guest = t.player("Guesty", 2).await;
-    t.befriend(("Hosty", &host), ("Guesty", &guest)).await;
+    t.befriend("Hosty", "Guesty");
     let (s, v) = t
         .call(
             Method::POST,

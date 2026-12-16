@@ -62,19 +62,6 @@ public sealed class AdminClient
     public Task<AdminResult<bool>> UnbanAsync(string gamertag, CancellationToken cancel = default) =>
         ActAsync(HttpMethod.Delete, $"/bans/{Esc(gamertag)}", null, cancel);
 
-    /// <summary>The new PIN (<c>{"pin":"123456"}</c>), answered once.</summary>
-    public async Task<AdminResult<string>> ResetPinAsync(string gamertag, CancellationToken cancel = default)
-    {
-        var answer = await SendAsync(HttpMethod.Post, $"/players/{Esc(gamertag)}/reset-pin", null, Timeout, cancel).ConfigureAwait(false);
-        if (!answer.Ok)
-        {
-            return answer.As<string>();
-        }
-        return answer.Value!.Json.At("pin").Str() is { Length: > 0 } pin
-            ? AdminResult<string>.Success(pin)
-            : AdminResult<string>.Fail(AdminErrorKind.Server, T("bad_answer"));
-    }
-
     public Task<AdminResult<IReadOnlyList<AdminReport>>> ReportsAsync(string? state, CancellationToken cancel = default) =>
         GetAsync(state is { Length: > 0 } ? "/reports?state=" + Uri.EscapeDataString(state) : "/reports", ParseReports, cancel);
 

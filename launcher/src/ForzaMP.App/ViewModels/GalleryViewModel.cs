@@ -36,7 +36,7 @@ public sealed class GalleryViewModel : PageViewModel
         Icons = [.. icons.OrderBy(i => i.Key, StringComparer.Ordinal)];
         ConfirmCommand = RelayCommand.Async(async () =>
         {
-            var yes = await Shell.ConfirmAsync("Delete the profile?", "This removes your gamertag, your friends and your PIN from the server. It cannot be undone.", "Delete").ConfigureAwait(true);
+            var yes = await Shell.ConfirmAsync("Delete the profile?", "This removes everything this server keeps of you. It cannot be undone.", "Delete").ConfigureAwait(true);
             Shell.ShowToast(yes ? "Confirmed" : "Cancelled");
         });
         MessageCommand = RelayCommand.Async(() => Shell.MessageAsync("A message", "Something the player has to read before going on."));

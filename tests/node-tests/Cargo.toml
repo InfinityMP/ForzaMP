@@ -25,6 +25,8 @@ fi-gamedata-build-tests = { path = "../fi-gamedata-build-tests" }
 # The catalog the game plane loaded (this month's Monthly Rivals events).
 fi-gamedb = { path = "../../server/crates/fi-gamedb" }
 fi-lobby = { path = "../../server/services/lobby" }
+# Signs the players in.
+fi-test-identity = { path = "../fi-test-identity" }
 fi-node = { path = "../../server/services/node" }
 fi-peerdata = { path = "../../server/crates/fi-peerdata" }
 # Synthetic ghosts, livery containers and PNG thumbnails.

@@ -135,6 +135,7 @@ public static class Strings
     public static string SignInFirst => T("core.sign_in_first");
     public static string LinkDiscordFirst => T("core.link_discord_first");
     public static string CouldNotSignIn => T("core.could_not_sign_in");
+    public static string ServerAddressUnknown => T("core.server_address_unknown");
     public static string ServerNotInfinity => T("core.server_not_infinity");
     public static string StopBeforeAccount => T("core.stop_before_account");
     public static string SignedOutHere => T("core.signed_out_here");

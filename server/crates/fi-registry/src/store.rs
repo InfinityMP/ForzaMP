@@ -1,19 +1,9 @@
-//! `registry.sqlite`: the schema, names and ids, locks and backoff, bans, friends, owner operations.
+//! `registry.sqlite`: the schema, the players and their ids, bans, friends, owner operations.
 
 use crate::name_key;
-use crate::pin::StoredPin;
-use fi_protocol::registry::{
-    self as reg, BACKOFF_FIRST_SECS, BACKOFF_MAX_SECS, GAMES, KNOWN_IP_HASHES, LOCK_AFTER_FAILURES,
-    LOCK_FIRST_SECS, LOCK_MAX_SECS, NAME_FAILURES_PER_HOUR, REGISTRY_FLOOR,
-};
-use fi_protocol::seat::{FRIENDS_MAX, PENDING_OUT_MAX};
+use fi_protocol::registry::{self as reg, GAMES, REGISTRY_FLOOR};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
-
-const HOUR_MS: i64 = 3_600_000;
-const DAY_MS: i64 = 86_400_000;
-/// Wrong-PIN instants kept per name (enough to answer "past 20 in a rolling hour").
-const FAIL_TIMES_KEPT: usize = 64;
 
 /// The schema, one entry per `user_version` (never edited once released; append only).
 const MIGRATIONS: &[&str] = &[
@@ -158,6 +148,31 @@ ALTER TABLE profile ADD COLUMN issuer TEXT;
 ALTER TABLE profile ADD COLUMN uid TEXT;
 CREATE UNIQUE INDEX profile_account ON profile (issuer, uid) WHERE uid IS NOT NULL;
 "#,
+    // v7: every account lives at the Identity Provider. The profiles that signed in with a PIN go,
+    // as a self delete does (their XUIDs are retired, so the game stores purge their rows at the
+    // start), and with them everything a PIN needed. Friends are asked for at the provider.
+    r#"
+INSERT OR IGNORE INTO retired_id (xuid, profile_id, at_ms)
+    SELECT g.xuid, g.profile_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    FROM profile_game g JOIN profile p ON p.name_key = g.name_key WHERE p.uid IS NULL;
+DELETE FROM report WHERE EXISTS (SELECT 1 FROM profile p
+    WHERE p.name_key = reporter_key AND p.created_ms = reporter_created_ms AND p.uid IS NULL);
+DELETE FROM profile WHERE uid IS NULL;
+DROP TABLE pin_lock;
+DROP TABLE pin_handout;
+DROP TABLE friend_request;
+ALTER TABLE profile RENAME COLUMN pin_hash TO credential;
+ALTER TABLE profile DROP COLUMN pepper_id;
+ALTER TABLE profile DROP COLUMN known_ip_hashes;
+ALTER TABLE profile DROP COLUMN fail_times;
+ALTER TABLE profile DROP COLUMN backoff_last_wrong_ms;
+ALTER TABLE profile DROP COLUMN backoff_window_secs;
+ALTER TABLE profile DROP COLUMN backoff_next_ms;
+ALTER TABLE profile DROP COLUMN seeded;
+ALTER TABLE profile DROP COLUMN privacy_version;
+ALTER TABLE profile DROP COLUMN privacy_at_ms;
+ALTER TABLE game_session RENAME COLUMN pin_hash TO credential;
+"#,
 ];
 
 /// The schema version this build writes (`user_version`).
@@ -179,29 +194,25 @@ pub struct GameId {
     pub profile_id: String,
 }
 
-/// A registered name.
+/// A player of this server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     /// ASCII lower case of the name.
     pub key: String,
-    /// The registered case.
+    /// The gamertag as the Identity Provider has it.
     pub gamertag: String,
     /// Banned by the owner.
     pub banned: bool,
     /// One per game of `GAMES`, in that order.
     pub ids: Vec<GameId>,
-    /// Imported by the seed (§7).
-    pub seeded: bool,
-    /// Registered or imported at (Unix ms).
+    /// First signed in here at (Unix ms).
     pub created_ms: i64,
-    /// The privacy policy version accepted (SEAT_API.md §6.2), if any.
-    pub privacy_version: Option<String>,
 }
 
 /// One row of [`Registry::bans`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BanRow {
-    /// The registered case.
+    /// The gamertag's case.
     pub gamertag: String,
     /// When banned (Unix ms); 0 for a ban recorded before the instant was kept.
     pub since_ms: i64,
@@ -209,17 +220,7 @@ pub struct BanRow {
     pub with_ip_hash: bool,
 }
 
-/// The key of a profile imported without a name.
-pub fn nameless_key(fh2_xuid: u64) -> String {
-    format!("~{fh2_xuid}")
-}
-
 impl Profile {
-    /// Imported without a name (a reserved one) and not yet named at R1's PIN card.
-    pub fn needs_name(&self) -> bool {
-        self.gamertag.is_empty()
-    }
-
     /// The ids of `game`.
     pub fn game(&self, game: &str) -> Option<&GameId> {
         self.ids.iter().find(|g| g.game == game)
@@ -238,158 +239,20 @@ impl Profile {
     }
 }
 
-/// Why a registration is refused (in the contract's order after the buckets).
+/// Why a sign-in is refused.
 #[derive(Debug, thiserror::Error)]
-pub enum RegisterError {
-    /// The ip_hash is banned.
+pub enum SignInError {
+    /// The account or the ip_hash is banned here.
     #[error("banned")]
     Banned,
-    /// 400 `NAME_INVALID` (the name rule).
-    #[error("name invalid")]
-    NameInvalid(&'static str),
-    /// 400 `NAME_INVALID` (a restore's `pin` is not 6 digits).
-    #[error("pin invalid")]
-    PinInvalid,
-    /// 403 `NAME_RESERVED`.
-    #[error("name reserved")]
-    Reserved,
-    /// 409 `NAME_REGISTERED`.
-    #[error("name taken")]
-    Taken,
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
-impl From<rusqlite::Error> for RegisterError {
+impl From<rusqlite::Error> for SignInError {
     fn from(e: rusqlite::Error) -> Self {
         Self::Store(StoreError(e))
-    }
-}
-
-/// Which lock of the PIN gate refused (SEAT_API.md §9.2; every one is 429 on the wire).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LockScope {
-    /// The (name, ip_hash) pair.
-    Pair,
-    /// The name's backoff for addresses it does not know.
-    Name,
-    /// The VM-wide "known addresses only" hour.
-    Global,
-}
-
-impl LockScope {
-    /// Its name (tests, diagnostics).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pair => "pair",
-            Self::Name => "name",
-            Self::Global => "global",
-        }
-    }
-}
-
-/// Why a verify stops before the PIN is checked.
-#[derive(Debug, thiserror::Error)]
-pub enum VerifyRefusal {
-    /// The ip_hash or the name is banned (403).
-    #[error("banned")]
-    Banned,
-    /// Nobody holds the name (404 `PROFILE_NOT_FOUND`; counted like a wrong PIN).
-    #[error("unknown name")]
-    Unknown,
-    /// The profile has no name yet (found by no seat route, SEAT_API.md §2.3).
-    #[error("name required")]
-    NameRequired,
-    /// 429 `RATE_LIMITED` (§9.2).
-    #[error("locked")]
-    Locked {
-        /// Seconds until a try is allowed.
-        retry_after_secs: u64,
-        /// Which lock.
-        scope: LockScope,
-    },
-    /// The store failed.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
-impl From<rusqlite::Error> for VerifyRefusal {
-    fn from(e: rusqlite::Error) -> Self {
-        Self::Store(StoreError(e))
-    }
-}
-
-/// Why [`Registry::set_imported_name`] refused.
-#[derive(Debug, thiserror::Error)]
-pub enum ClaimNameError {
-    /// No profile holds the XUID.
-    #[error("unknown profile")]
-    Unknown,
-    /// The profile already has a name.
-    #[error("already named")]
-    AlreadyNamed,
-    /// 422 `REGISTRY.NAME_INVALID {rule}`.
-    #[error("name invalid")]
-    Invalid(&'static str),
-    /// 409 `REGISTRY.NAME_RESERVED`.
-    #[error("name reserved")]
-    Reserved,
-    /// 409 `REGISTRY.NAME_TAKEN`.
-    #[error("name taken")]
-    Taken,
-    /// The store failed.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
-impl From<rusqlite::Error> for ClaimNameError {
-    fn from(e: rusqlite::Error) -> Self {
-        Self::Store(StoreError(e))
-    }
-}
-
-/// A verify attempt reserved by [`Registry::verify_begin`].
-#[derive(Clone)]
-pub struct Attempt {
-    /// The name.
-    pub profile: Profile,
-    /// Its stored hash, to verify off the lock.
-    pub stored: StoredPin,
-    /// Wrong PINs left before the pair's next lock (already counted; tests).
-    pub attempts_left: u32,
-    /// When the attempt was reserved (Unix ms).
-    pub at_ms: i64,
-}
-
-impl std::fmt::Debug for Attempt {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Attempt")
-            .field("name", &self.profile.key)
-            .field("attempts_left", &self.attempts_left)
-            .finish_non_exhaustive()
-    }
-}
-
-/// A friend row's state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FriendState {
-    /// Both sides.
-    Accepted,
-    /// The other side asked.
-    Incoming,
-    /// The caller asked.
-    Outgoing,
-}
-
-impl FriendState {
-    /// The wire value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Accepted => "accepted",
-            Self::Incoming => "incoming",
-            Self::Outgoing => "outgoing",
-        }
     }
 }
 
@@ -400,10 +263,6 @@ pub enum Relation {
     SelfName,
     /// Accepted friends.
     Friends,
-    /// The first asked the second.
-    Outgoing,
-    /// The second asked the first.
-    Incoming,
     /// Nothing.
     None,
 }
@@ -414,8 +273,6 @@ impl Relation {
         match self {
             Self::SelfName => "self",
             Self::Friends => "friends",
-            Self::Outgoing => "outgoing",
-            Self::Incoming => "incoming",
             Self::None => "none",
         }
     }
@@ -426,92 +283,19 @@ impl Relation {
 pub struct FriendRow {
     /// The other name.
     pub other: Profile,
-    /// Its state relative to the caller.
-    pub state: FriendState,
-    /// When the edge or request was created (Unix ms).
+    /// When this server first saw the friendship (Unix ms).
     pub since_ms: i64,
-}
-
-/// What `POST /seat/v1/friends` did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FriendAdded {
-    /// The other name.
-    pub other: Profile,
-    /// `Outgoing` (a new request, `pending`) or `Accepted` (the reverse request was pending).
-    pub state: FriendState,
-    /// When.
-    pub since_ms: i64,
-}
-
-/// Why a friend request or accept is refused (SEAT_API.md §5.2).
-#[derive(Debug, thiserror::Error)]
-pub enum FriendError {
-    /// 404 `FRIEND_UNKNOWN` (no such live name, a nameless or a banned profile).
-    #[error("unknown")]
-    Unknown,
-    /// 400 `FRIEND_SELF`.
-    #[error("self")]
-    SelfName,
-    /// 409 `FRIEND_EXISTS`.
-    #[error("exists")]
-    Exists,
-    /// 409 `FRIEND_PENDING` (already asked).
-    #[error("pending")]
-    Pending,
-    /// 404 `REQUEST_NOT_FOUND` (accept without a pending request).
-    #[error("no request")]
-    RequestNotFound,
-    /// 409 `FRIEND_LIMIT`.
-    #[error("limit")]
-    Limit {
-        /// `friends` | `outgoing`.
-        limit: &'static str,
-        /// The cap.
-        max: usize,
-    },
-    /// The store failed.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
-impl From<rusqlite::Error> for FriendError {
-    fn from(e: rusqlite::Error) -> Self {
-        Self::Store(StoreError(e))
-    }
 }
 
 /// The registry: one SQLite connection (the service holds it behind one mutex).
 pub struct Registry {
     pub(crate) conn: Connection,
-    extra_reserved: Vec<String>,
 }
 
 impl std::fmt::Debug for Registry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Registry").finish_non_exhaustive()
     }
-}
-
-struct Backoff {
-    fail_times: Vec<i64>,
-    last_wrong_ms: Option<i64>,
-    window_secs: i64,
-    next_ms: i64,
-    known: Vec<String>,
-}
-
-impl Backoff {
-    fn active(&self, now: i64) -> bool {
-        self.last_wrong_ms.is_some_and(|t| now < t + DAY_MS)
-    }
-}
-
-fn json_list<T: serde::de::DeserializeOwned>(text: &str) -> Vec<T> {
-    serde_json::from_str(text).unwrap_or_default()
-}
-
-fn to_json<T: serde::Serialize>(v: &T) -> String {
-    serde_json::to_string(v).unwrap_or_else(|_| "[]".to_owned())
 }
 
 fn xuid_sql(x: u64) -> i64 {
@@ -524,7 +308,7 @@ impl Registry {
         Self::init(Connection::open(path)?)
     }
 
-    /// An in-memory registry (tests, the seed's dry run).
+    /// An in-memory registry (tests).
     pub fn open_in_memory() -> Result<Self, StoreError> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -553,10 +337,7 @@ impl Registry {
             return Err(StoreError(rusqlite::Error::InvalidQuery));
         }
         Self::mint_missing_game_ids(&conn)?;
-        Ok(Self {
-            conn,
-            extra_reserved: Vec::new(),
-        })
+        Ok(Self { conn })
     }
 
     /// Mints the (name, game) ids a file lacks for a game of `GAMES` (REGISTRY_API.md §2.2, CR-S177:
@@ -652,46 +433,23 @@ impl Registry {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
-    /// Names the owner reserved on the VM (config), besides `RESERVED_NAMES`.
-    pub fn set_extra_reserved(&mut self, names: Vec<String>) {
-        self.extra_reserved = names.iter().map(|n| name_key(n)).collect();
-    }
-
-    /// The keys of every reserved name (`RESERVED_NAMES` and the owner's).
-    pub fn reserved_keys(&self) -> Vec<String> {
-        let mut out: Vec<String> = reg::RESERVED_NAMES
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
-        out.extend(self.extra_reserved.iter().cloned());
-        out
-    }
-
-    /// Whether `name` is reserved.
-    pub fn is_reserved(&self, name: &str) -> bool {
-        reg::is_reserved(name) || self.extra_reserved.contains(&name_key(name))
-    }
-
     // ---- lookups ------------------------------------------------------------------------------
 
     fn load(conn: &Connection, key: &str) -> Result<Option<Profile>, rusqlite::Error> {
         let row = conn
             .query_row(
-                "SELECT gamertag, banned, seeded, created_ms, privacy_version FROM profile
-                 WHERE name_key = ?1",
+                "SELECT gamertag, banned, created_ms FROM profile WHERE name_key = ?1",
                 params![key],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, i64>(1)? != 0,
-                        r.get::<_, i64>(2)? != 0,
-                        r.get::<_, i64>(3)?,
-                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(2)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((gamertag, banned, seeded, created_ms, privacy_version)) = row else {
+        let Some((gamertag, banned, created_ms)) = row else {
             return Ok(None);
         };
         let mut stmt = conn.prepare_cached(
@@ -717,9 +475,7 @@ impl Registry {
             gamertag,
             banned,
             ids,
-            seeded,
             created_ms,
-            privacy_version,
         }))
     }
 
@@ -750,7 +506,7 @@ impl Registry {
         }
     }
 
-    /// Names registered (diagnostics, tests).
+    /// Players kept (diagnostics, tests).
     pub fn count(&self) -> Result<u64, StoreError> {
         let n: i64 = self
             .conn
@@ -758,38 +514,17 @@ impl Registry {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
-    /// The live, named profile `name` (any case): what every seat route finds by name. A
-    /// nameless import (§2.3) is found by none, whatever key is asked.
-    pub fn named(&self, name: &str) -> Result<Option<Profile>, StoreError> {
-        Ok(self.profile_by_name(name)?.filter(|p| !p.needs_name()))
-    }
-
-    /// The current PIN hash of `key` (presences and seat sessions are bound to it, SEAT_API.md
-    /// §4.2); `None` when the name is gone.
-    pub fn pin_hash(&self, key: &str) -> Result<Option<String>, StoreError> {
+    /// What the presences and game sessions of `key` are bound to (SEAT_API.md §4.2): its account;
+    /// `None` when the name is gone.
+    pub fn credential(&self, key: &str) -> Result<Option<String>, StoreError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT pin_hash FROM profile WHERE name_key = ?1",
+                "SELECT credential FROM profile WHERE name_key = ?1",
                 params![key],
                 |r| r.get(0),
             )
             .optional()?)
-    }
-
-    /// `PUT /seat/v1/privacy`: stores the accepted `version` (or, `None`, withdraws). Answers
-    /// whether the profile exists.
-    pub fn set_privacy(
-        &mut self,
-        key: &str,
-        version: Option<&str>,
-        now: i64,
-    ) -> Result<bool, StoreError> {
-        let n = self.conn.execute(
-            "UPDATE profile SET privacy_version = ?2, privacy_at_ms = ?3 WHERE name_key = ?1",
-            params![key, version, version.map(|_| now)],
-        )?;
-        Ok(n == 1)
     }
 
     /// Whether `ip_hash` is banned.
@@ -805,26 +540,7 @@ impl Registry {
             .is_some())
     }
 
-    // ---- registration -------------------------------------------------------------------------
-
-    /// The checks of a registration that need no hash, in SEAT_API.md §3.2's order (name rule, a
-    /// restore's `pin` format, reserved, taken), so the service hashes only a registration that
-    /// can succeed. An incoming PIN is any 6 digits: the repeated/run rule is for minting only.
-    pub fn check_new(&self, gamertag: &str, pin: Option<&str>) -> Result<(), RegisterError> {
-        if let Some(rule) = reg::name_rule(gamertag) {
-            return Err(RegisterError::NameInvalid(rule));
-        }
-        if pin.is_some_and(|p| !fi_protocol::seat::pin_format_ok(p)) {
-            return Err(RegisterError::PinInvalid);
-        }
-        if self.is_reserved(gamertag) {
-            return Err(RegisterError::Reserved);
-        }
-        if self.profile_by_name(gamertag)?.is_some() {
-            return Err(RegisterError::Taken);
-        }
-        Ok(())
-    }
+    // ---- new players --------------------------------------------------------------------------
 
     fn next_xuid(tx: &Transaction<'_>) -> Result<u64, rusqlite::Error> {
         let mut next: i64 = tx
@@ -868,54 +584,22 @@ impl Registry {
         }
     }
 
-    /// Registers `gamertag` with the hashed PIN from `ip_hash`; mints one XUID and profile id per
-    /// game. Re-checks the rules (a concurrent registration of the same key loses with `Taken`).
-    pub fn register(
-        &mut self,
-        gamertag: &str,
-        stored: &StoredPin,
-        ip_hash: &str,
-        now: i64,
-    ) -> Result<Profile, RegisterError> {
-        if self.ip_banned(ip_hash)? {
-            return Err(RegisterError::Banned);
-        }
-        if let Some(rule) = reg::name_rule(gamertag) {
-            return Err(RegisterError::NameInvalid(rule));
-        }
-        if self.is_reserved(gamertag) {
-            return Err(RegisterError::Reserved);
-        }
-        self.insert_profile(gamertag, stored, ip_hash, now)
-    }
-
-    /// A new row for `gamertag`, whose rules the caller checked; `Taken` when there is one.
+    /// A new row for the account (`issuer`, `uid`), with one XUID and profile id per game.
     pub(crate) fn insert_profile(
         &mut self,
         gamertag: &str,
-        stored: &StoredPin,
+        (issuer, uid): (&str, &str),
+        credential: &str,
         ip_hash: &str,
         now: i64,
-    ) -> Result<Profile, RegisterError> {
+    ) -> Result<Profile, StoreError> {
         let key = name_key(gamertag);
         let tx = self.conn.transaction()?;
-        let inserted = tx.execute(
-            "INSERT INTO profile (name_key, gamertag, pin_hash, pepper_id, ip_hash, known_ip_hashes,
-                created_ms, last_seen_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) ON CONFLICT (name_key) DO NOTHING",
-            params![
-                key,
-                gamertag,
-                stored.phc,
-                i64::from(stored.pepper_id),
-                ip_hash,
-                to_json(&vec![ip_hash.to_owned()]),
-                now
-            ],
+        tx.execute(
+            "INSERT INTO profile (name_key, gamertag, issuer, uid, credential, ip_hash, created_ms,
+                last_seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![key, gamertag, issuer, uid, credential, ip_hash, now],
         )?;
-        if inserted == 0 {
-            return Err(RegisterError::Taken);
-        }
         for game in GAMES {
             let xuid = Self::next_xuid(&tx)?;
             let pid = Self::fresh_profile_id(&tx)?;
@@ -925,392 +609,7 @@ impl Registry {
             )?;
         }
         tx.commit()?;
-        Ok(
-            Self::load(&self.conn, &key)?
-                .ok_or(StoreError(rusqlite::Error::QueryReturnedNoRows))?,
-        )
-    }
-
-    /// Inserts an imported name with given ids (the seed, §7); `None` ids are minted.
-    pub(crate) fn insert_imported(
-        tx: &Transaction<'_>,
-        gamertag: &str,
-        fh2_xuid: u64,
-        stored: &StoredPin,
-        ids: &[(&str, Option<u64>, Option<String>)],
-        now: i64,
-    ) -> Result<String, rusqlite::Error> {
-        // An empty gamertag is a nameless import (a reserved name, REGISTRY_API.md §2.1): its key
-        // is `~<fh2 xuid>`, which no valid name (letters and digits) can equal.
-        let key = if gamertag.is_empty() {
-            nameless_key(fh2_xuid)
-        } else {
-            name_key(gamertag)
-        };
-        tx.execute(
-            "INSERT INTO profile (name_key, gamertag, pin_hash, pepper_id, seeded, created_ms,
-                last_seen_ms) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)",
-            params![key, gamertag, stored.phc, i64::from(stored.pepper_id), now],
-        )?;
-        for game in GAMES {
-            let given = ids.iter().find(|(g, _, _)| *g == game);
-            let xuid = match given.and_then(|(_, x, _)| *x) {
-                Some(x) => x,
-                None => Self::next_xuid(tx)?,
-            };
-            let pid = match given.and_then(|(_, _, p)| p.clone()) {
-                Some(p) => p,
-                None => Self::fresh_profile_id(tx)?,
-            };
-            tx.execute(
-                "INSERT INTO profile_game (name_key, game, xuid, profile_id) VALUES (?1, ?2, ?3, ?4)",
-                params![key, game, xuid_sql(xuid), pid],
-            )?;
-        }
-        Ok(key)
-    }
-
-    pub(crate) fn transaction(&mut self) -> Result<Transaction<'_>, StoreError> {
-        Ok(self.conn.transaction()?)
-    }
-
-    // ---- verify -------------------------------------------------------------------------------
-
-    fn backoff(conn: &Connection, key: &str) -> Result<Option<Backoff>, rusqlite::Error> {
-        conn.query_row(
-            "SELECT fail_times, backoff_last_wrong_ms, backoff_window_secs, backoff_next_ms,
-                known_ip_hashes FROM profile WHERE name_key = ?1",
-            params![key],
-            |r| {
-                Ok(Backoff {
-                    fail_times: json_list(&r.get::<_, String>(0)?),
-                    last_wrong_ms: r.get(1)?,
-                    window_secs: r.get(2)?,
-                    next_ms: r.get(3)?,
-                    known: json_list(&r.get::<_, String>(4)?),
-                })
-            },
-        )
-        .optional()
-    }
-
-    /// The gates of a verify (or a PIN change) before the PIN is checked, in the contract's order
-    /// after the buckets: ip_hash ban → name lookup → the global "known addresses only" hour
-    /// (`global_retry_secs` is `Some` while it holds) → the (name, ip_hash) lock → the name's
-    /// backoff → the name's ban. Answers the stored hash to verify off the lock.
-    pub fn verify_gate(
-        &self,
-        gamertag: &str,
-        ip_hash: &str,
-        global_retry_secs: Option<u64>,
-        now: i64,
-    ) -> Result<(Profile, StoredPin), VerifyRefusal> {
-        self.gate(gamertag, ip_hash, global_retry_secs, false, now)
-    }
-
-    /// [`Self::verify_gate`] and its order; `erasure` (a self delete, SEAT_API.md §3.3) skips
-    /// both bans: a banned name and a banned ip_hash may still erase the name.
-    fn gate(
-        &self,
-        gamertag: &str,
-        ip_hash: &str,
-        global_retry_secs: Option<u64>,
-        erasure: bool,
-        now: i64,
-    ) -> Result<(Profile, StoredPin), VerifyRefusal> {
-        if !erasure && self.ip_banned(ip_hash)? {
-            return Err(VerifyRefusal::Banned);
-        }
-        let key = name_key(gamertag);
-        let Some(profile) = Self::load(&self.conn, &key)? else {
-            if let Some(retry) = global_retry_secs {
-                return Err(VerifyRefusal::Locked {
-                    retry_after_secs: retry,
-                    scope: LockScope::Global,
-                });
-            }
-            return Err(VerifyRefusal::Unknown);
-        };
-        if profile.needs_name() {
-            return Err(VerifyRefusal::NameRequired);
-        }
-        let b = Self::backoff(&self.conn, &key)?.ok_or(VerifyRefusal::Unknown)?;
-        let known = b.known.iter().any(|k| k == ip_hash);
-        if let Some(retry) = global_retry_secs
-            && !known
-        {
-            return Err(VerifyRefusal::Locked {
-                retry_after_secs: retry,
-                scope: LockScope::Global,
-            });
-        }
-        let locked_until: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT locked_until_ms FROM pin_lock WHERE name_key = ?1 AND ip_hash = ?2",
-                params![key, ip_hash],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(until) = locked_until
-            && until > now
-        {
-            return Err(VerifyRefusal::Locked {
-                retry_after_secs: secs_until(until, now),
-                scope: LockScope::Pair,
-            });
-        }
-        if b.active(now) && !known && now < b.next_ms {
-            return Err(VerifyRefusal::Locked {
-                retry_after_secs: secs_until(b.next_ms, now),
-                scope: LockScope::Name,
-            });
-        }
-        if profile.banned && !erasure {
-            return Err(VerifyRefusal::Banned);
-        }
-        let stored = self.stored_pin(&key)?;
-        Ok((profile, stored))
-    }
-
-    /// The gates of [`Self::verify_gate`] **and the attempt reserved as a wrong PIN**, in one call
-    /// under the store's lock (B1 security review #1): the pair's count, the name's rolling hour and
-    /// its backoff window move before the PIN is checked, so concurrent verifies can never pass a
-    /// lock that the earlier ones would have set. A correct PIN then releases the reservation with
-    /// [`Self::verify_settle_ok`]; a wrong one keeps it (nothing more to record). The answer's
-    /// `attempts_left` is the value for a wrong PIN.
-    pub fn verify_begin(
-        &mut self,
-        gamertag: &str,
-        ip_hash: &str,
-        global_retry_secs: Option<u64>,
-        now: i64,
-    ) -> Result<Attempt, VerifyRefusal> {
-        self.begin(gamertag, ip_hash, global_retry_secs, false, now)
-    }
-
-    /// [`Self::verify_begin`] for a self delete: the same locks and counting, no ban check.
-    pub fn verify_begin_erasure(
-        &mut self,
-        gamertag: &str,
-        ip_hash: &str,
-        global_retry_secs: Option<u64>,
-        now: i64,
-    ) -> Result<Attempt, VerifyRefusal> {
-        self.begin(gamertag, ip_hash, global_retry_secs, true, now)
-    }
-
-    fn begin(
-        &mut self,
-        gamertag: &str,
-        ip_hash: &str,
-        global_retry_secs: Option<u64>,
-        erasure: bool,
-        now: i64,
-    ) -> Result<Attempt, VerifyRefusal> {
-        let (profile, stored) = self.gate(gamertag, ip_hash, global_retry_secs, erasure, now)?;
-        let attempts_left = self.verify_wrong(&profile.key, ip_hash, now)?;
-        Ok(Attempt {
-            profile,
-            stored,
-            attempts_left,
-            at_ms: now,
-        })
-    }
-
-    /// A correct PIN after [`Self::verify_begin`]: drops the reserved wrong-PIN instant from the
-    /// name's hour, then [`Self::verify_ok`] (which clears the pair's count and lock).
-    pub fn verify_settle_ok(
-        &mut self,
-        attempt: &Attempt,
-        ip_hash: &str,
-        now: i64,
-    ) -> Result<Profile, StoreError> {
-        let key = attempt.profile.key.clone();
-        if let Some(mut b) = Self::backoff(&self.conn, &key)?
-            && let Some(pos) = b.fail_times.iter().rposition(|&t| t == attempt.at_ms)
-        {
-            b.fail_times.remove(pos);
-            self.conn.execute(
-                "UPDATE profile SET fail_times = ?2 WHERE name_key = ?1",
-                params![key, to_json(&b.fail_times)],
-            )?;
-        }
-        self.verify_ok(&key, ip_hash, now)
-    }
-
-    /// An attempt whose PIN was never checked (the Argon2 work failed): drops the reserved
-    /// wrong-PIN instant from the name's hour and takes one failure back from the pair's count
-    /// (SEAT review I4). A lock this very attempt set stays (its count is already reset); callers
-    /// take the Argon2 permit before [`Self::verify_begin`], so only a failed hash thread gets here.
-    pub fn verify_abort(&mut self, attempt: &Attempt, ip_hash: &str) -> Result<(), StoreError> {
-        let key = attempt.profile.key.clone();
-        let tx = self.conn.transaction()?;
-        if let Some(mut b) = Self::backoff(&tx, &key)?
-            && let Some(pos) = b.fail_times.iter().rposition(|&t| t == attempt.at_ms)
-        {
-            b.fail_times.remove(pos);
-            tx.execute(
-                "UPDATE profile SET fail_times = ?2 WHERE name_key = ?1",
-                params![key, to_json(&b.fail_times)],
-            )?;
-        }
-        tx.execute(
-            "UPDATE pin_lock SET failures = failures - 1
-             WHERE name_key = ?1 AND ip_hash = ?2 AND failures > 0",
-            params![key, ip_hash],
-        )?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn stored_pin(&self, key: &str) -> Result<StoredPin, rusqlite::Error> {
-        self.conn.query_row(
-            "SELECT pin_hash, pepper_id FROM profile WHERE name_key = ?1",
-            params![key],
-            |r| {
-                Ok(StoredPin {
-                    phc: r.get(0)?,
-                    pepper_id: u8::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
-                })
-            },
-        )
-    }
-
-    /// Records a wrong PIN for `key` from `ip_hash`: the pair's count (5 → a lock of 15 min,
-    /// doubling to 24 h) and the name's rolling hour (past 20 → the backoff). Answers
-    /// `attemptsLeft` before the pair's next lock (0 when this one locked it).
-    pub fn verify_wrong(&mut self, key: &str, ip_hash: &str, now: i64) -> Result<u32, StoreError> {
-        let tx = self.conn.transaction()?;
-        let row: Option<(i64, i64)> = tx
-            .query_row(
-                "SELECT failures, locks FROM pin_lock WHERE name_key = ?1 AND ip_hash = ?2",
-                params![key, ip_hash],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let (mut failures, mut locks) = row.unwrap_or((0, 0));
-        failures += 1;
-        let mut locked_until = 0;
-        let after = i64::from(LOCK_AFTER_FAILURES);
-        let attempts_left = if failures >= after {
-            let shift = u32::try_from(locks.clamp(0, 16)).unwrap_or(16);
-            let secs = LOCK_FIRST_SECS
-                .saturating_mul(1u64 << shift)
-                .min(LOCK_MAX_SECS);
-            locked_until = now + i64::try_from(secs).unwrap_or(i64::MAX / 2) * 1000;
-            locks += 1;
-            failures = 0;
-            0
-        } else {
-            u32::try_from(after - failures).unwrap_or(0)
-        };
-        tx.execute(
-            "INSERT INTO pin_lock (name_key, ip_hash, failures, locks, locked_until_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (name_key, ip_hash) DO UPDATE SET failures = excluded.failures,
-                locks = excluded.locks, locked_until_ms = excluded.locked_until_ms",
-            params![key, ip_hash, failures, locks, locked_until],
-        )?;
-        if let Some(mut b) = Self::backoff(&tx, key)? {
-            let known = b.known.iter().any(|k| k == ip_hash);
-            b.fail_times.retain(|&t| t > now - HOUR_MS);
-            b.fail_times.push(now);
-            if b.fail_times.len() > FAIL_TIMES_KEPT {
-                let drop = b.fail_times.len() - FAIL_TIMES_KEPT;
-                b.fail_times.drain(..drop);
-            }
-            let was_active = b.active(now);
-            let past = b.fail_times.len() > NAME_FAILURES_PER_HOUR as usize;
-            if was_active || past {
-                if !was_active {
-                    b.window_secs = i64::try_from(BACKOFF_FIRST_SECS).unwrap_or(60);
-                    b.next_ms = now + b.window_secs * 1000;
-                } else if !known {
-                    b.window_secs = (b.window_secs.max(1) * 2).clamp(
-                        i64::try_from(BACKOFF_FIRST_SECS).unwrap_or(60),
-                        i64::try_from(BACKOFF_MAX_SECS).unwrap_or(3600),
-                    );
-                    b.next_ms = now + b.window_secs * 1000;
-                }
-                b.last_wrong_ms = Some(now);
-            }
-            tx.execute(
-                "UPDATE profile SET fail_times = ?2, backoff_last_wrong_ms = ?3,
-                    backoff_window_secs = ?4, backoff_next_ms = ?5 WHERE name_key = ?1",
-                params![
-                    key,
-                    to_json(&b.fail_times),
-                    b.last_wrong_ms,
-                    b.window_secs,
-                    b.next_ms
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(attempts_left)
-    }
-
-    /// Records a correct PIN for `key` from `ip_hash`: clears the pair's lock, remembers the
-    /// ip_hash (last, and first of the known list, at most 8), sets last seen.
-    pub fn verify_ok(&mut self, key: &str, ip_hash: &str, now: i64) -> Result<Profile, StoreError> {
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM pin_lock WHERE name_key = ?1 AND ip_hash = ?2",
-            params![key, ip_hash],
-        )?;
-        if let Some(b) = Self::backoff(&tx, key)? {
-            let mut known = b.known;
-            known.retain(|k| k != ip_hash);
-            known.insert(0, ip_hash.to_owned());
-            known.truncate(KNOWN_IP_HASHES);
-            tx.execute(
-                "UPDATE profile SET ip_hash = ?2, known_ip_hashes = ?3, last_seen_ms = ?4
-                 WHERE name_key = ?1",
-                params![key, ip_hash, to_json(&known), now],
-            )?;
-        }
-        tx.commit()?;
-        Self::load(&self.conn, key)?.ok_or(StoreError(rusqlite::Error::QueryReturnedNoRows))
-    }
-
-    /// Replaces the PIN hash of `key` only while it is still `expected` (compare-and-swap, B1
-    /// security review #5): two concurrent PIN changes of one name cannot both win. Answers whether
-    /// it was replaced.
-    pub fn set_pin_if(
-        &mut self,
-        key: &str,
-        expected: &StoredPin,
-        stored: &StoredPin,
-    ) -> Result<bool, StoreError> {
-        let n = self.conn.execute(
-            "UPDATE profile SET pin_hash = ?2, pepper_id = ?3
-             WHERE name_key = ?1 AND pin_hash = ?4 AND pepper_id = ?5",
-            params![
-                key,
-                stored.phc,
-                i64::from(stored.pepper_id),
-                expected.phc,
-                i64::from(expected.pepper_id)
-            ],
-        )?;
-        Ok(n == 1)
-    }
-
-    /// Replaces the PIN hash of `key` (PIN change, re-hash under a new pepper).
-    pub fn set_pin(&mut self, key: &str, stored: &StoredPin) -> Result<(), StoreError> {
-        self.conn.execute(
-            "UPDATE profile SET pin_hash = ?2, pepper_id = ?3 WHERE name_key = ?1",
-            params![key, stored.phc, i64::from(stored.pepper_id)],
-        )?;
-        Ok(())
-    }
-
-    /// The ip_hashes `key` verified from, newest first (tests, the owner's ban).
-    pub fn known_ip_hashes(&self, key: &str) -> Result<Vec<String>, StoreError> {
-        Ok(Self::backoff(&self.conn, key)?
-            .map(|b| b.known)
-            .unwrap_or_default())
+        Self::load(&self.conn, &key)?.ok_or(StoreError(rusqlite::Error::QueryReturnedNoRows))
     }
 
     // ---- owner operations (CLI on the VM, §3.7) -----------------------------------------------
@@ -1408,81 +707,6 @@ impl Registry {
         Ok(rows)
     }
 
-    /// R1's PIN card names a profile imported without one (REGISTRY_API.md §2.1, §7): the profile
-    /// holding FH2 `xuid` takes `gamertag` (same rule, reserved list and uniqueness as a
-    /// registration), keeping its ids, PIN, friends and requests. Answers the named profile.
-    pub fn set_imported_name(
-        &mut self,
-        xuid: u64,
-        gamertag: &str,
-    ) -> Result<Profile, ClaimNameError> {
-        let Some(profile) = self.profile_by_xuid(xuid)? else {
-            return Err(ClaimNameError::Unknown);
-        };
-        if !profile.needs_name() {
-            return Err(ClaimNameError::AlreadyNamed);
-        }
-        if let Some(rule) = reg::name_rule(gamertag) {
-            return Err(ClaimNameError::Invalid(rule));
-        }
-        if self.is_reserved(gamertag) {
-            return Err(ClaimNameError::Reserved);
-        }
-        let new = name_key(gamertag);
-        let old = profile.key.clone();
-        let tx = self.conn.transaction()?;
-        if Self::tx_name_used(&tx, &new)? {
-            return Err(ClaimNameError::Taken);
-        }
-        tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
-        tx.execute(
-            "UPDATE profile SET name_key = ?2, gamertag = ?3 WHERE name_key = ?1",
-            params![old, new, gamertag],
-        )?;
-        tx.execute(
-            "UPDATE profile_game SET name_key = ?2 WHERE name_key = ?1",
-            params![old, new],
-        )?;
-        tx.execute(
-            "UPDATE pin_lock SET name_key = ?2 WHERE name_key = ?1",
-            params![old, new],
-        )?;
-        tx.execute(
-            "UPDATE friend_request SET from_key = ?2 WHERE from_key = ?1",
-            params![old, new],
-        )?;
-        tx.execute(
-            "UPDATE friend_request SET to_key = ?2 WHERE to_key = ?1",
-            params![old, new],
-        )?;
-        let edges: Vec<(String, i64)> = {
-            let mut stmt = tx.prepare(
-                "SELECT CASE WHEN lo = ?1 THEN hi ELSE lo END, since_ms FROM friend_edge
-                 WHERE lo = ?1 OR hi = ?1",
-            )?;
-            stmt.query_map(params![old], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?
-        };
-        tx.execute(
-            "DELETE FROM friend_edge WHERE lo = ?1 OR hi = ?1",
-            params![old],
-        )?;
-        for (other, since) in edges {
-            let (lo, hi) = if new < other {
-                (new.clone(), other)
-            } else {
-                (other, new.clone())
-            };
-            tx.execute(
-                "INSERT INTO friend_edge (lo, hi, since_ms) VALUES (?1, ?2, ?3)",
-                params![lo, hi, since],
-            )?;
-        }
-        tx.commit()?;
-        Self::load(&self.conn, &new)?
-            .ok_or_else(|| StoreError(rusqlite::Error::QueryReturnedNoRows).into())
-    }
-
     /// `fi-lobby reset <gamertag>`: deletes the name like a self delete (SEAT_API.md §11).
     pub fn reset(&mut self, gamertag: &str, now: i64) -> Result<Option<Profile>, StoreError> {
         let key = name_key(gamertag);
@@ -1492,36 +716,35 @@ impl Registry {
         self.erase(profile, None, now)
     }
 
-    /// `DELETE /seat/v1/profiles/{name}` after its PIN was verified against `verified` (the
-    /// stored PHC string): erases the name only while its row still has that hash (not a
-    /// re-registration since). Answers the removed name, `None` when the row moved.
+    /// `DELETE /seat/v1/profiles/{name}`: erases the name only while its row still has `credential`
+    /// (the account that asked). Answers the removed name, `None` when the row moved.
     pub fn self_delete(
         &mut self,
         key: &str,
-        verified: &str,
+        credential: &str,
         now: i64,
     ) -> Result<Option<Profile>, StoreError> {
         let Some(profile) = Self::load(&self.conn, key)? else {
             return Ok(None);
         };
-        self.erase(profile, Some(verified), now)
+        self.erase(profile, Some(credential), now)
     }
 
-    /// One transaction: retires the name's (xuid, profile id) pairs, deletes its `pin_handout`
-    /// rows and the reports it filed, then the profile (cascading its ids, locks, friendships and
-    /// requests). With `only_hash`, nothing happens unless the row still has that PIN hash.
+    /// One transaction: retires the name's (xuid, profile id) pairs, deletes the reports it filed,
+    /// then the profile (cascading its ids, sessions and friendships). With `only`, nothing happens
+    /// unless the row still has that credential.
     pub(crate) fn erase(
         &mut self,
         profile: Profile,
-        only_hash: Option<&str>,
+        only: Option<&str>,
         now: i64,
     ) -> Result<Option<Profile>, StoreError> {
         let key = profile.key.clone();
         let tx = self.conn.transaction()?;
-        if let Some(h) = only_hash {
+        if let Some(c) = only {
             let same: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM profile WHERE name_key = ?1 AND pin_hash = ?2)",
-                params![key, h],
+                "SELECT EXISTS(SELECT 1 FROM profile WHERE name_key = ?1 AND credential = ?2)",
+                params![key, c],
                 |r| r.get(0),
             )?;
             if !same {
@@ -1535,31 +758,10 @@ impl Registry {
                 params![xuid_sql(g.xuid), g.profile_id, now],
             )?;
         }
-        // No sealed PIN outlives its name (PIN audit, CR-S146).
-        for g in &profile.ids {
-            tx.execute(
-                "DELETE FROM pin_handout WHERE xuid = ?1",
-                params![xuid_sql(g.xuid)],
-            )?;
-        }
         crate::report::delete_filed(&tx, &key, profile.created_ms)?;
         tx.execute("DELETE FROM profile WHERE name_key = ?1", params![key])?;
         tx.commit()?;
         Ok(Some(profile))
-    }
-
-    /// `fi-lobby reset <gamertag> --unlock`: clears the pair locks and the name's backoff only.
-    pub fn unlock(&mut self, gamertag: &str) -> Result<bool, StoreError> {
-        let key = name_key(gamertag);
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM pin_lock WHERE name_key = ?1", params![key])?;
-        let n = tx.execute(
-            "UPDATE profile SET fail_times = '[]', backoff_last_wrong_ms = NULL,
-                backoff_window_secs = 0, backoff_next_ms = 0 WHERE name_key = ?1",
-            params![key],
-        )?;
-        tx.commit()?;
-        Ok(n > 0)
     }
 
     /// Whether `xuid` or `profile_id` was retired.
@@ -1629,23 +831,6 @@ impl Registry {
         if edge.is_some() {
             return Ok(Relation::Friends);
         }
-        let req = |from: &str, to: &str| -> Result<bool, rusqlite::Error> {
-            Ok(self
-                .conn
-                .query_row(
-                    "SELECT 1 FROM friend_request WHERE from_key = ?1 AND to_key = ?2",
-                    params![from, to],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some())
-        };
-        if req(a, b)? {
-            return Ok(Relation::Outgoing);
-        }
-        if req(b, a)? {
-            return Ok(Relation::Incoming);
-        }
         Ok(Relation::None)
     }
 
@@ -1654,16 +839,7 @@ impl Registry {
         Ok(self.relation(a, b)? == Relation::Friends)
     }
 
-    fn count_accepted(conn: &Connection, key: &str) -> Result<usize, rusqlite::Error> {
-        let n: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM friend_edge WHERE lo = ?1 OR hi = ?1",
-            params![key],
-            |r| r.get(0),
-        )?;
-        Ok(usize::try_from(n).unwrap_or(usize::MAX))
-    }
-
-    /// The accepted friends' keys of `key`.
+    /// The friends' keys of `key`.
     pub fn friend_keys(&self, key: &str) -> Result<Vec<String>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT CASE WHEN lo = ?1 THEN hi ELSE lo END FROM friend_edge WHERE lo = ?1 OR hi = ?1",
@@ -1673,242 +849,27 @@ impl Registry {
             .collect::<Result<_, _>>()?)
     }
 
-    /// `GET /seat/v1/friends`: accepted, then incoming, then outgoing, each by name key; nameless
-    /// imports are in no list.
+    /// `GET /seat/v1/friends`: the friends by name key.
     pub fn friends(&self, key: &str) -> Result<Vec<FriendRow>, StoreError> {
-        let mut out = Vec::new();
-        let mut collect = |sql: &str, state: FriendState| -> Result<(), StoreError> {
-            let mut stmt = self.conn.prepare_cached(sql)?;
-            let rows: Vec<(String, i64)> = stmt
-                .query_map(params![key], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?;
-            let mut rows: Vec<FriendRow> = rows
-                .into_iter()
-                .filter_map(|(k, since_ms)| {
-                    Self::load(&self.conn, &k)
-                        .ok()
-                        .flatten()
-                        .filter(|other| !other.needs_name())
-                        .map(|other| FriendRow {
-                            other,
-                            state,
-                            since_ms,
-                        })
-                })
-                .collect();
-            rows.sort_by(|a, b| a.other.key.cmp(&b.other.key));
-            out.extend(rows);
-            Ok(())
-        };
-        collect(
-            "SELECT CASE WHEN lo = ?1 THEN hi ELSE lo END, since_ms FROM friend_edge
-             WHERE lo = ?1 OR hi = ?1",
-            FriendState::Accepted,
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT CASE WHEN lo = ?1 THEN hi ELSE lo END AS other, since_ms FROM friend_edge
+             WHERE lo = ?1 OR hi = ?1 ORDER BY other",
         )?;
-        collect(
-            "SELECT from_key, since_ms FROM friend_request WHERE to_key = ?1",
-            FriendState::Incoming,
-        )?;
-        collect(
-            "SELECT to_key, since_ms FROM friend_request WHERE from_key = ?1",
-            FriendState::Outgoing,
-        )?;
+        let rows: Vec<(String, i64)> = stmt
+            .query_map(params![key], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (k, since_ms) in rows {
+            if let Some(other) = Self::load(&self.conn, &k)? {
+                out.push(FriendRow { other, since_ms });
+            }
+        }
         Ok(out)
     }
-
-    fn limit_of(conn: &Connection, keys: &[&str]) -> Result<Option<FriendError>, rusqlite::Error> {
-        for k in keys {
-            if Self::count_accepted(conn, k)? >= FRIENDS_MAX {
-                return Ok(Some(FriendError::Limit {
-                    limit: "friends",
-                    max: FRIENDS_MAX,
-                }));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Accepts `other`'s pending request to `key` in one transaction (the caps first).
-    fn accept_tx(&mut self, key: &str, other: &str, now: i64) -> Result<bool, FriendError> {
-        if let Some(e) = Self::limit_of(&self.conn, &[key, other])? {
-            return Err(e);
-        }
-        let (lo, hi) = Self::ordered(key, other);
-        let tx = self.conn.transaction()?;
-        let n = tx.execute(
-            "DELETE FROM friend_request WHERE from_key = ?2 AND to_key = ?1",
-            params![key, other],
-        )?;
-        if n == 0 {
-            return Ok(false);
-        }
-        tx.execute(
-            "DELETE FROM friend_request WHERE from_key = ?1 AND to_key = ?2",
-            params![key, other],
-        )?;
-        tx.execute(
-            "INSERT INTO friend_edge (lo, hi, since_ms) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-            params![lo, hi, now],
-        )?;
-        tx.commit()?;
-        Ok(true)
-    }
-
-    /// `POST /seat/v1/friends {name}` (SEAT_API.md §5.2): a new request, or the acceptance of
-    /// the reverse one.
-    pub fn friend_add(
-        &mut self,
-        key: &str,
-        other_name: &str,
-        now: i64,
-    ) -> Result<FriendAdded, FriendError> {
-        let other = match self.named(other_name).map_err(|StoreError(e)| e)? {
-            Some(p) if !p.banned => p,
-            _ => return Err(FriendError::Unknown),
-        };
-        if other.key == key {
-            return Err(FriendError::SelfName);
-        }
-        match self.relation(key, &other.key).map_err(|StoreError(e)| e)? {
-            Relation::Friends => Err(FriendError::Exists),
-            Relation::Outgoing => Err(FriendError::Pending),
-            Relation::Incoming => {
-                if !self.accept_tx(key, &other.key, now)? {
-                    return Err(FriendError::RequestNotFound);
-                }
-                Ok(FriendAdded {
-                    other,
-                    state: FriendState::Accepted,
-                    since_ms: now,
-                })
-            }
-            Relation::None | Relation::SelfName => {
-                if let Some(e) = Self::limit_of(&self.conn, &[key])? {
-                    return Err(e);
-                }
-                let out: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM friend_request WHERE from_key = ?1",
-                    params![key],
-                    |r| r.get(0),
-                )?;
-                if usize::try_from(out).unwrap_or(usize::MAX) >= PENDING_OUT_MAX {
-                    return Err(FriendError::Limit {
-                        limit: "outgoing",
-                        max: PENDING_OUT_MAX,
-                    });
-                }
-                self.conn.execute(
-                    "INSERT INTO friend_request (from_key, to_key, since_ms) VALUES (?1, ?2, ?3)",
-                    params![key, other.key, now],
-                )?;
-                Ok(FriendAdded {
-                    other,
-                    state: FriendState::Outgoing,
-                    since_ms: now,
-                })
-            }
-        }
-    }
-
-    /// `POST /seat/v1/friends/{name}/accept`: `RequestNotFound` unless `other_name` asked `key`.
-    pub fn friend_accept(
-        &mut self,
-        key: &str,
-        other_name: &str,
-        now: i64,
-    ) -> Result<Profile, FriendError> {
-        let Some(other) = self.named(other_name).map_err(|StoreError(e)| e)? else {
-            return Err(FriendError::RequestNotFound);
-        };
-        if self.relation(key, &other.key).map_err(|StoreError(e)| e)? != Relation::Incoming {
-            return Err(FriendError::RequestNotFound);
-        }
-        if !self.accept_tx(key, &other.key, now)? {
-            return Err(FriendError::RequestNotFound);
-        }
-        Ok(other)
-    }
-
-    /// `DELETE /seat/v1/friends/{name}`: decline, cancel or unfriend; answers the previous
-    /// relation (`None` when nothing was there: idempotent).
-    pub fn friend_remove(&mut self, key: &str, other_key: &str) -> Result<Relation, StoreError> {
-        let rel = self.relation(key, other_key)?;
-        let (lo, hi) = Self::ordered(key, other_key);
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM friend_edge WHERE lo = ?1 AND hi = ?2",
-            params![lo, hi],
-        )?;
-        tx.execute(
-            "DELETE FROM friend_request WHERE (from_key = ?1 AND to_key = ?2)
-                OR (from_key = ?2 AND to_key = ?1)",
-            params![key, other_key],
-        )?;
-        tx.commit()?;
-        Ok(rel)
-    }
-
-    /// Adds an accepted edge (the seed).
-    pub(crate) fn insert_edge(
-        tx: &Transaction<'_>,
-        a: &str,
-        b: &str,
-        now: i64,
-    ) -> Result<bool, rusqlite::Error> {
-        if a == b {
-            return Ok(false);
-        }
-        let (lo, hi) = Self::ordered(a, b);
-        let n = tx.execute(
-            "INSERT INTO friend_edge (lo, hi, since_ms) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-            params![lo, hi, now],
-        )?;
-        Ok(n > 0)
-    }
-
-    pub(crate) fn tx_count_accepted(
-        tx: &Transaction<'_>,
-        key: &str,
-    ) -> Result<usize, rusqlite::Error> {
-        Self::count_accepted(tx, key)
-    }
-
-    pub(crate) fn tx_name_used(tx: &Transaction<'_>, key: &str) -> Result<bool, rusqlite::Error> {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM profile WHERE name_key = ?1)",
-            params![key],
-            |r| r.get(0),
-        )
-    }
-
-    pub(crate) fn tx_xuid_used(tx: &Transaction<'_>, xuid: u64) -> Result<bool, rusqlite::Error> {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM profile_game WHERE xuid = ?1)
-                OR EXISTS(SELECT 1 FROM retired_id WHERE xuid = ?1)",
-            params![xuid_sql(xuid)],
-            |r| r.get(0),
-        )
-    }
-
-    pub(crate) fn tx_pid_used(
-        tx: &Transaction<'_>,
-        profile_id: &str,
-    ) -> Result<bool, rusqlite::Error> {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM profile_game WHERE profile_id = ?1)
-                OR EXISTS(SELECT 1 FROM retired_id WHERE profile_id = ?1)",
-            params![profile_id],
-            |r| r.get(0),
-        )
-    }
-}
-
-fn secs_until(until_ms: i64, now: i64) -> u64 {
-    u64::try_from(((until_ms - now).max(1) + 999) / 1000).unwrap_or(1)
 }
 
 impl Registry {
-    /// The connection, for the sibling modules that keep their own tables (`handout`, `report`).
+    /// The connection, for the sibling modules that keep their own tables (`report`).
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
     }

@@ -2,12 +2,12 @@
 //! from MKWMP's `privacy-default.md`. A Rust file because `server/` holds code only (the export
 //! audit); the served bytes are exactly this string.
 
-/// The Markdown served by `GET /privacy` when `FI_LOBBY_PRIVACY_FILE` is unset.
+/// The Markdown served by `GET /privacy` when `privacy.md` is absent.
 pub const TEXT: &str = r##"# Privacy policy
 
 This is the default policy of a ForzaMP server. The person who hosts this server runs it, not
 the game's publishers and not the ForzaMP project, and should replace this text with their own
-(`FI_LOBBY_PRIVACY_FILE`).
+(`privacy.md` in the data folder).
 
 ## Who can use it
 
@@ -15,17 +15,13 @@ Only people 18 or older.
 
 ## What the server keeps
 
-In its database: your **gamertag**, a **peppered hash of your PIN** (the PIN itself is never
-stored), for each game a **player id (XUID) and a profile id**, when you registered and last used
-your gamertag, **a keyed hash of the IP addresses you used, for bans and sign-in protection** (the
-addresses themselves are never stored), when you accepted this policy, your **friends and friend
-requests**, and any **report** you file about another player (who, why, what you wrote, when, and
-the host's note once it is reviewed). It doesn't ask for your email, real name, age or payment
-details.
-
-Some servers let you sign in with an account kept elsewhere, at an Identity Provider. Such a server
-keeps your **account id** there instead of a PIN hash, and which of your friends there also played
-here. The provider's own policy covers the account itself.
+You sign in with your Infinity account, which the Infinity network keeps: its own policy covers it.
+This server keeps in its database your **gamertag** and **account id**, for each game a **player id
+(XUID) and a profile id**, when you first and last signed in here, **a keyed hash of the last IP
+address you used, for bans** (the address itself is never stored), **which of your friends also
+played here**, what you save and share in the games, and any **report** you file about another
+player (who, why, what you wrote, when, and the host's note once it is reviewed). It doesn't ask for
+your email, real name, age or payment details.
 
 ## What it only holds while it runs
 
@@ -34,7 +30,7 @@ hash of your IP address. They are in memory and gone when the server restarts.
 
 ## Logs
 
-The server's logs carry no IP address and no PIN.
+The server's logs carry no IP address.
 
 ## Who sees what
 
@@ -44,19 +40,14 @@ address, as in any online game. Only the host sees reports.
 
 ## How long it is kept
 
-Gamertags never expire: yours stays until you delete it or the host releases it. Reports are
-deleted 90 days after they are filed.
+What this server keeps of you never expires: it stays until you delete it or the host does. Reports
+are deleted 90 days after they are filed.
 
 ## Your choices
 
-Deleting your profile in the launcher removes your gamertag, PIN hash, player and profile ids,
-friends and the reports you filed. You can withdraw your consent to this policy in the launcher;
-friends, reports and online play then wait until you accept again. The game data your friends'
-lobbies share with you is kept on your own PC, never on this server.
-
-## Changes
-
-When this text changes, the launcher asks you to accept it again.
+Deleting your data on this server in the launcher removes all of the above here, and nothing of your
+Infinity account. The game data your friends' lobbies share with you is kept on your own PC, never
+on this server.
 
 ---
 
@@ -64,7 +55,7 @@ When this text changes, the launcher asks you to accept it again.
 
 Esta é a política padrão de um servidor ForzaMP. Quem hospeda este servidor é quem o mantém, não
 as publicadoras do jogo nem o projeto ForzaMP, e deve trocar este texto pelo seu
-(`FI_LOBBY_PRIVACY_FILE`).
+(`privacy.md` na pasta de dados).
 
 ## Quem pode usar
 
@@ -72,17 +63,14 @@ Só pessoas com 18 anos ou mais.
 
 ## O que o servidor guarda
 
-No banco de dados: sua **gamertag**, um **hash com pepper do seu PIN** (o PIN em si nunca é
-guardado), para cada jogo um **id de jogador (XUID) e um id de perfil**, quando você registrou e
-usou sua gamertag pela última vez, **um hash com chave dos endereços IP que você usou, para
-banimentos e proteção do login** (os endereços em si nunca são guardados), quando você aceitou esta
-política, seus **amigos e pedidos de amizade**, e qualquer **denúncia** que você fizer sobre outro
-jogador (quem, por quê, o que você escreveu, quando, e a nota do responsável depois da análise).
-Ele não pede seu e-mail, nome real, idade ou dados de pagamento.
-
-Alguns servidores deixam você entrar com uma conta guardada em outro lugar, em um Provedor de
-Identidade. Um servidor assim guarda o **id da sua conta** lá em vez do hash do PIN, e quais dos seus
-amigos de lá também jogaram aqui. A política do próprio provedor cobre a conta em si.
+Você entra com sua conta Infinity, que a rede Infinity guarda: a política dela cobre a conta. Este
+servidor guarda no banco de dados sua **gamertag** e o **id da sua conta**, para cada jogo um **id de
+jogador (XUID) e um id de perfil**, quando você entrou aqui pela primeira e pela última vez, **um
+hash com chave do último endereço IP que você usou, para banimentos** (o endereço em si nunca é
+guardado), **quais dos seus amigos também jogaram aqui**, o que você salva e compartilha nos jogos, e
+qualquer **denúncia** que você fizer sobre outro jogador (quem, por quê, o que você escreveu, quando,
+e a nota do responsável depois da análise). Ele não pede seu e-mail, nome real, idade ou dados de
+pagamento.
 
 ## O que ele só mantém enquanto roda
 
@@ -91,7 +79,7 @@ indexados pelo hash do seu endereço IP. Ficam na memória e somem quando o serv
 
 ## Logs
 
-Os logs do servidor não contêm endereço IP nem PIN.
+Os logs do servidor não contêm endereço IP.
 
 ## Quem vê o quê
 
@@ -101,17 +89,12 @@ como em qualquer jogo online. Só o responsável pelo servidor vê as denúncias
 
 ## Por quanto tempo é guardado
 
-Gamertags não expiram: a sua fica até você excluí-la ou o responsável liberá-la. As denúncias são
-apagadas 90 dias depois de feitas.
+O que este servidor guarda de você não expira: fica até você ou o responsável excluir. As denúncias
+são apagadas 90 dias depois de feitas.
 
 ## Suas escolhas
 
-Excluir seu perfil no launcher remove sua gamertag, o hash do PIN, os ids de jogador e de perfil,
-os amigos e as denúncias que você fez. Você pode retirar seu aceite desta política no launcher;
-amigos, denúncias e o jogo online esperam até você aceitar de novo. Os dados de jogo que os lobbies
-dos seus amigos compartilham com você ficam no seu próprio PC, nunca neste servidor.
-
-## Mudanças
-
-Quando este texto mudar, o launcher pede que você o aceite de novo.
+Excluir seus dados deste servidor no launcher remove tudo isso daqui, e nada da sua conta Infinity.
+Os dados de jogo que os lobbies dos seus amigos compartilham com você ficam no seu próprio PC, nunca
+neste servidor.
 "##;

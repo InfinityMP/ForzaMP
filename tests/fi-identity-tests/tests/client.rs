@@ -40,7 +40,7 @@ fn provider(status: u16, body: &str) -> (Client, JoinHandle<String>) {
             assert_ne!(n, 0, "the request ended early");
         }
     });
-    let client = Client::new(ISSUER, Some(&base), SERVER, "forzamp-server/test");
+    let client = Client::new(ISSUER, Some(&base), "forzamp-server/test");
     (client, served)
 }
 
@@ -96,7 +96,7 @@ fn a_seat_check_names_this_server_and_reads_both_lists() {
         200,
         r#"{"gone":[{"index":1,"name":"Sample","reason":"BANNED"}],"unread":[0]}"#,
     );
-    let checked = client.seats_check(&tokens(2, 8)).unwrap();
+    let checked = client.seats_check(SERVER, &tokens(2, 8)).unwrap();
     assert_eq!(checked.gone, [(1, "BANNED".to_owned())]);
     assert_eq!(checked.unread, [0]);
     let request = served.join().unwrap();
@@ -111,7 +111,10 @@ fn a_seat_check_names_this_server_and_reads_both_lists() {
 #[test]
 fn a_reason_that_is_no_code_is_not_passed_on() {
     let odd = r#"{"gone":[{"index":0,"reason":"line\nbreak"},{"index":1}],"unread":[]}"#;
-    let checked = provider(200, odd).0.seats_check(&tokens(2, 8)).unwrap();
+    let checked = provider(200, odd)
+        .0
+        .seats_check(SERVER, &tokens(2, 8))
+        .unwrap();
     assert_eq!(
         checked.gone,
         [(0, "GONE".to_owned()), (1, "GONE".to_owned())]
@@ -120,7 +123,7 @@ fn a_reason_that_is_no_code_is_not_passed_on() {
 
 #[test]
 fn a_failed_check_is_an_error_never_an_empty_answer() {
-    let check = |status, body| provider(status, body).0.seats_check(&tokens(1, 8));
+    let check = |status, body| provider(status, body).0.seats_check(SERVER, &tokens(1, 8));
     assert_eq!(check(404, "{}"), Err(Error::Unsupported));
     assert_eq!(check(405, "{}"), Err(Error::Unsupported));
     assert_eq!(check(429, "{}"), Err(Error::Refused(429)));
@@ -135,8 +138,11 @@ fn a_failed_check_is_an_error_never_an_empty_answer() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         format!("http://{}", listener.local_addr().unwrap())
     };
-    let client = Client::new(ISSUER, Some(&closed), SERVER, "forzamp-server/test");
-    assert_eq!(client.seats_check(&tokens(1, 8)), Err(Error::Unreachable));
+    let client = Client::new(ISSUER, Some(&closed), "forzamp-server/test");
+    assert_eq!(
+        client.seats_check(SERVER, &tokens(1, 8)),
+        Err(Error::Unreachable)
+    );
 }
 
 #[test]

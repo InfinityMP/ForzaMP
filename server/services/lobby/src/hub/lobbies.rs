@@ -7,7 +7,7 @@
 //! which is also the invite inbox's cursor (§16.1: "moves on any change to these lists").
 //!
 //! Refusals are the contract's bare codes ([`SeatCode`]); the routes check the presence, the
-//! header, consent, the caller's seated game session and the buckets first.
+//! header, the caller's seated game session and the buckets first.
 
 use super::{Hub, InGameSession, LobbyState, Member, PrivateLobby, Role, SEC, Who};
 use fi_protocol::seat::{self as st, SeatCode};

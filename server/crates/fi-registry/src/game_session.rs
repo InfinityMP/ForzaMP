@@ -1,5 +1,5 @@
 //! Game session keys (SEAT_API.md v1.5 §10.4, CR-S157; schema v5): the server keeps the SHA-256 of
-//! each key with its id, name, game, the PIN hash it was made with, and when it was made and last
+//! each key with its id, name, game, the credential it was made with, and when it was made and last
 //! used, so a restart does not sign the game out of its data server. Seat and queue state are
 //! memory (fi-lobby's hub). The key itself is never stored, logged or returned from here.
 
@@ -18,8 +18,8 @@ pub struct StoredSession {
     pub name_key: String,
     /// The `X-Fi-Game` id it was made for.
     pub game: String,
-    /// The PIN hash (PHC string) it was made with: a changed hash ends it.
-    pub pin_hash: String,
+    /// The credential it was made with (its account): another one ends it.
+    pub credential: String,
     /// Unix ms.
     pub created_ms: i64,
     /// Unix ms, at most [`TOUCH_EVERY_MS`] stale.
@@ -31,17 +31,17 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredSession> {
         id: r.get(0)?,
         name_key: r.get(1)?,
         game: r.get(2)?,
-        pin_hash: r.get(3)?,
+        credential: r.get(3)?,
         created_ms: r.get(4)?,
         last_used_ms: r.get(5)?,
     })
 }
 
-const COLUMNS: &str = "id, name_key, game, pin_hash, created_ms, last_used_ms";
+const COLUMNS: &str = "id, name_key, game, credential, created_ms, last_used_ms";
 
 impl Registry {
     /// Stores a new session and ends every other session of the same name (the take-over of
-    /// §10.4: the newest create with the PIN wins). Answers the ids it ended.
+    /// §10.4: the newest create wins). Answers the ids it ended.
     pub fn session_insert(
         &mut self,
         session: &StoredSession,
@@ -58,14 +58,14 @@ impl Registry {
             params![session.name_key],
         )?;
         tx.execute(
-            "INSERT INTO game_session (id, key_sha256, name_key, game, pin_hash, created_ms,
+            "INSERT INTO game_session (id, key_sha256, name_key, game, credential, created_ms,
                  last_used_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 session.id,
                 key_sha256.as_slice(),
                 session.name_key,
                 session.game,
-                session.pin_hash,
+                session.credential,
                 session.created_ms,
                 session.last_used_ms
             ],
@@ -105,7 +105,7 @@ impl Registry {
         Ok(())
     }
 
-    /// Ends every session of a name (ban, reset, `reset-pin`, kick); answers their ids.
+    /// Ends every session of a name (ban, reset, kick); answers their ids.
     pub fn session_delete_name(&mut self, name_key: &str) -> Result<Vec<String>, StoreError> {
         let tx = self.conn.transaction()?;
         let ids: Vec<String> = {

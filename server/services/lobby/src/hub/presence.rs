@@ -1,5 +1,5 @@
-//! Presences (SEAT_API.md §4): a launcher signed in with name + PIN. The token is 32 OS-random
-//! bytes as 64 lower-case hex, kept only here with the name key, the PIN hash it was made with, an
+//! Presences (SEAT_API.md §4): a launcher signed in with the player's account. The token is 32 OS-random
+//! bytes as 64 lower-case hex, kept only here with the name key, the credential it was made with, an
 //! internal id (the lobby routes' "sid", never the token) and its last use. It lives
 //! [`PRESENCE_TTL_MS`] past its last request; a profile has at most [`PRESENCES_PER_PROFILE`] (a
 //! further sign-in ends the least recently used). A name whose last presence ends leaves the lobby
@@ -16,7 +16,7 @@ const TTL_MS: i64 = PRESENCE_TTL_MS as i64;
 pub(crate) struct Entry {
     id: String,
     key: String,
-    pin_hash: String,
+    credential: String,
     /// When it was made (the management API's `online` since, ADMIN_API.md §4.2).
     since_ms: i64,
     last_ms: i64,
@@ -33,8 +33,8 @@ pub struct Presence {
     pub id: String,
     /// The name's key.
     pub key: String,
-    /// The PIN hash the presence was made with.
-    pub pin_hash: String,
+    /// What the presence was made with (its account).
+    pub credential: String,
 }
 
 impl std::fmt::Debug for Presence {
@@ -68,9 +68,9 @@ impl Hub {
         self.friends_notify.clone()
     }
 
-    /// A new presence of `key` after a correct PIN verified against `pin_hash`. `None` when the
+    /// A new presence of `key` signed in with `credential`. `None` when the
     /// OS random source failed (nothing changed; the caller answers 503).
-    pub fn sign_in(&mut self, key: &str, pin_hash: &str, now: i64) -> Option<String> {
+    pub fn sign_in(&mut self, key: &str, credential: &str, now: i64) -> Option<String> {
         self.sweep_presences(now);
         let t = token()?;
         let mut mine: Vec<(String, i64)> = self
@@ -90,7 +90,7 @@ impl Hub {
             Entry {
                 id: uuid::Uuid::new_v4().to_string(),
                 key: key.to_owned(),
-                pin_hash: pin_hash.to_owned(),
+                credential: credential.to_owned(),
                 since_ms: now,
                 last_ms: now,
                 friends_gen: 0,
@@ -120,7 +120,7 @@ impl Hub {
         Some(Presence {
             id: e.id.clone(),
             key: e.key.clone(),
-            pin_hash: e.pin_hash.clone(),
+            credential: e.credential.clone(),
         })
     }
 
@@ -136,7 +136,7 @@ impl Hub {
         }
     }
 
-    /// Ends every presence and seat session of `key` (self delete, ban, reset, a changed PIN)
+    /// Ends every presence and seat session of `key` (self delete, ban, reset)
     /// and its lobby side.
     pub fn end_name(&mut self, key: &str, why: EndReason, now: i64) {
         let before = self.presences.len();
@@ -146,17 +146,6 @@ impl Hub {
         if before != self.presences.len() || ended_seat {
             self.bump();
         }
-    }
-
-    /// A sign-in re-hashed `key`'s PIN under the current pepper: its live presences move from
-    /// `old` to `new` (they were made with the same PIN).
-    pub fn rebind(&mut self, key: &str, old: &str, new: &str) {
-        for e in self.presences.values_mut() {
-            if e.key == key && e.pin_hash == old {
-                new.clone_into(&mut e.pin_hash);
-            }
-        }
-        self.rebind_seats(key, old, new);
     }
 
     /// Every name with a live presence and its oldest presence's start (the management API's

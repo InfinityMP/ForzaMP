@@ -1,6 +1,6 @@
 //! The seat API over the router (SEAT_API.md; CR-S148..S150): every route with MKWMP launcher
 //! bodies and every code of §12, the nested envelope, `no-store`, the friends long-poll and its
-//! cursor, consent always enforced, reports, self delete, bans, thin seat sessions, status, ping and
+//! cursor, reports, self delete, bans, thin seat sessions, status, ping and
 //! the privacy text. Synthetic names only.
 
 mod common;
@@ -10,7 +10,6 @@ use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use common::*;
 use fi_protocol::seat::SeatCode;
-use fi_registry::Registry;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -66,121 +65,34 @@ async fn anon(t: &T, method: Method, path: &str, body: Value) -> (StatusCode, Va
 }
 
 #[tokio::test]
-async fn register_look_up_and_restore() {
+async fn sign_in_presence_answer_and_sign_out() {
     let t = T::new();
-    // Minted: 201 {name, pin}, the PIN passes the mint rule, no-store.
-    let (s, h, b) = raw(
-        &t,
-        Method::POST,
-        "/seat/v1/profiles",
-        &[("content-type", "application/json")],
-        Some(br#"{"name":"Rider7"}"#.to_vec()),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(h["cache-control"], "no-store");
-    let v: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(v["name"], "Rider7");
-    let pin = v["pin"].as_str().unwrap();
-    assert!(fi_protocol::registry::pin_rule(pin).is_none());
-    // Look-up: registered case, reserved, invalid.
-    let (s, v) = t
-        .call(Method::GET, "/seat/v1/profiles/RIDER7", None, IP, None)
-        .await;
-    assert_eq!(s, StatusCode::OK);
+    let (s, v) = t.sign_in("Rider", IP).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let token = v["token"].as_str().unwrap();
+    assert!(token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(v["name"], "Rider");
+    assert_eq!(v["ttlMs"], 90_000);
+    let p = v["profiles"].as_array().unwrap();
     assert_eq!(
-        v,
-        json!({"name": "Rider7", "registered": true, "reserved": false})
+        (p[0]["game"].as_str(), p[1]["game"].as_str()),
+        (Some("fh2"), Some("fm5"))
     );
-    let v = t
-        .call(Method::GET, "/seat/v1/profiles/Admin", None, IP, None)
-        .await
-        .1;
-    assert_eq!(
-        v,
-        json!({"name": "Admin", "registered": false, "reserved": true})
-    );
-    let v = t
-        .call(Method::GET, "/seat/v1/profiles/a_b", None, IP, None)
-        .await
-        .1;
-    assert_eq!(v["registered"], false);
-    // Refusals in §3.2's order.
-    for (body, status, want) in [
-        (json!({"name": "a_b"}), 400, "NAME_INVALID"),
-        (json!({"name": "x".repeat(16)}), 400, "NAME_INVALID"),
-        (json!({"name": "Good", "pin": "12345"}), 400, "NAME_INVALID"),
-        (json!({"name": "admin"}), 403, "NAME_RESERVED"),
-        (json!({"name": "rider7"}), 409, "NAME_REGISTERED"),
-        (
-            json!({"name": "Good", "game": "fh2"}),
-            422,
-            "REQUEST_INVALID",
-        ),
-        (json!({"gamertag": "Good"}), 422, "REQUEST_INVALID"),
-    ] {
-        let (s, e) = anon(&t, Method::POST, "/seat/v1/profiles", body).await;
-        assert_eq!((s.as_u16(), code(&e)), (status, Some(want)), "{e}");
+    // Bodies that are no sign-in, and one over 16 KiB.
+    for body in [json!({"name": "Rider"}), json!({"identityToken": 7})] {
+        let (s, e) = anon(&t, Method::POST, "/seat/v1/presence", body).await;
+        assert_eq!((s.as_u16(), code(&e)), (422, Some("REQUEST_INVALID")));
     }
-    // A restore: any 6 digits, echoed (no run rule on an incoming PIN).
-    let (s, v) = anon(
-        &t,
-        Method::POST,
-        "/seat/v1/profiles",
-        json!({"name": "Restored", "pin": "123456"}),
-    )
-    .await;
-    assert_eq!(
-        (s, v["pin"].as_str()),
-        (StatusCode::CREATED, Some("123456"))
-    );
-    // A body over 16 KiB.
     let (s, _, b) = raw(
         &t,
         Method::POST,
-        "/seat/v1/profiles",
+        "/seat/v1/presence",
         &[("content-type", "application/json")],
         Some(vec![b' '; 17 * 1024]),
     )
     .await;
     let e: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!((s.as_u16(), code(&e)), (413, Some("TOO_LARGE")));
-}
-
-#[tokio::test]
-async fn sign_in_presence_answer_and_sign_out() {
-    let t = T::new();
-    t.register_only("Rider", IP).await;
-    let (s, v) = t.sign_in("rider", IP).await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    let token = v["token"].as_str().unwrap();
-    assert!(token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert_eq!(v["name"], "Rider");
-    assert_eq!(v["ttlMs"], 90_000);
-    assert_eq!(v["privacyAccepted"], false, "no consent yet");
-    assert_eq!(v["privacyVersion"], t.policy());
-    assert_eq!(v["privacyEnforced"], true);
-    let p = v["profiles"].as_array().unwrap();
-    assert_eq!(
-        (p[0]["game"].as_str(), p[1]["game"].as_str()),
-        (Some("fh2"), Some("fm5"))
-    );
-    let (s, e) = anon(
-        &t,
-        Method::POST,
-        "/seat/v1/presence",
-        json!({"name": "Rider", "pin": "111112"}),
-    )
-    .await;
-    assert_eq!((s.as_u16(), code(&e)), (401, Some("PIN_WRONG")));
-    let (s, e) = anon(
-        &t,
-        Method::POST,
-        "/seat/v1/presence",
-        json!({"name": "Nobody", "pin": PIN}),
-    )
-    .await;
-    assert_eq!((s.as_u16(), code(&e)), (404, Some("PROFILE_NOT_FOUND")));
     // Sign-out is idempotent; the token is gone.
     for _ in 0..2 {
         let (s, _) = t.delete("/seat/v1/presence", token).await;
@@ -197,102 +109,21 @@ async fn sign_in_presence_answer_and_sign_out() {
 #[tokio::test]
 async fn four_presences_per_profile_the_fifth_ends_the_oldest_and_the_ttl_is_90s() {
     let t = T::new();
-    t.register_only("Rider", IP).await;
     let mut tokens = Vec::new();
     for i in 0..5 {
         t.advance(1);
         let (_, v) = t.sign_in("Rider", &format!("198.51.100.{}", 10 + i)).await;
         tokens.push(v["token"].as_str().unwrap().to_owned());
     }
-    let (s, _) = t
-        .put("/seat/v1/privacy", &tokens[0], json!({"accepted": false}))
-        .await;
+    let (s, _) = t.get("/seat/v1/reports", &tokens[0]).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "the oldest made room");
     for tk in &tokens[1..] {
-        let (s, _) = t
-            .put("/seat/v1/privacy", tk, json!({"accepted": false}))
-            .await;
-        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _) = t.get("/seat/v1/reports", tk).await;
+        assert_eq!(s, StatusCode::OK);
     }
     t.advance(91);
-    let (s, e) = t
-        .put("/seat/v1/privacy", &tokens[4], json!({"accepted": false}))
-        .await;
+    let (s, e) = t.get("/seat/v1/reports", &tokens[4]).await;
     assert_eq!((s.as_u16(), code(&e)), (401, Some("PRESENCE_NOT_FOUND")));
-}
-
-#[tokio::test]
-async fn consent_is_always_enforced_and_versioned() {
-    let t = T::new();
-    t.register_only("Rider", IP).await;
-    let token = t.sign_in("Rider", IP).await.1["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for (m, path, body) in [
-        (Method::GET, "/seat/v1/friends", None),
-        (
-            Method::POST,
-            "/seat/v1/friends",
-            Some(json!({"name": "Pal"})),
-        ),
-        (Method::POST, "/seat/v1/friends/Pal/accept", None),
-        (Method::GET, "/seat/v1/reports", None),
-        (
-            Method::POST,
-            "/seat/v1/reports",
-            Some(json!({"name": "Pal", "reason": "hate"})),
-        ),
-    ] {
-        let (s, e) = t.call(m, path, Some(&token), IP, body).await;
-        assert_eq!(
-            (s.as_u16(), code(&e)),
-            (403, Some("PRIVACY_REQUIRED")),
-            "{path}"
-        );
-        assert_eq!(e["error"]["privacyVersion"], t.policy());
-    }
-    // Always open without consent: delete friend, withdraw report (404 nothing open), privacy.
-    let (s, _) = t.delete("/seat/v1/friends/Pal", &token).await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    let (s, e) = t.delete("/seat/v1/reports", &token).await;
-    assert_eq!((s.as_u16(), code(&e)), (404, Some("REPORT_NOT_FOUND")));
-    let (s, e) = t
-        .put("/seat/v1/privacy", &token, json!({"accepted": true}))
-        .await;
-    assert_eq!((s.as_u16(), code(&e)), (400, Some("REQUEST_INVALID")));
-    let (s, e) = t
-        .put(
-            "/seat/v1/privacy",
-            &token,
-            json!({"accepted": true, "version": "0".repeat(64)}),
-        )
-        .await;
-    assert_eq!((s.as_u16(), code(&e)), (409, Some("PRIVACY_VERSION")));
-    assert_eq!(e["error"]["privacyVersion"], t.policy());
-    let (s, e) = t
-        .put(
-            "/seat/v1/privacy",
-            &token,
-            json!({"accepted": true, "version": t.policy(), "extra": 1}),
-        )
-        .await;
-    assert_eq!((s.as_u16(), code(&e)), (422, Some("REQUEST_INVALID")));
-    let (s, _) = t
-        .put(
-            "/seat/v1/privacy",
-            &token,
-            json!({"accepted": true, "version": t.policy()}),
-        )
-        .await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    assert_eq!(t.get("/seat/v1/friends", &token).await.0, StatusCode::OK);
-    assert_eq!(t.sign_in("Rider", IP).await.1["privacyAccepted"], true);
-    // Withdraw: gated again.
-    t.put("/seat/v1/privacy", &token, json!({"accepted": false}))
-        .await;
-    let (_, e) = t.get("/seat/v1/friends", &token).await;
-    assert_eq!(code(&e), Some("PRIVACY_REQUIRED"));
 }
 
 #[tokio::test]
@@ -314,10 +145,8 @@ async fn the_privacy_text_etag_304_cors_and_status() {
     assert_eq!(etag, format!("\"{}\"", t.policy()));
     let text = String::from_utf8(b).unwrap();
     assert_eq!(fi_auth::hex(&fi_auth::sha256(text.as_bytes())), t.policy());
-    assert!(
-        text.contains("keyed hash of the IP addresses") && text.contains("Política de privacidade")
-    );
-    assert!(text.contains("never expire") && text.contains("90 days"));
+    assert!(text.contains("keyed hash of the last IP") && text.contains("Política de privacidade"));
+    assert!(text.contains("never expires") && text.contains("90 days"));
     assert!(text.len() <= fi_protocol::seat::PRIVACY_TEXT_MAX);
     for inm in [etag.clone(), format!("W/{etag}"), "*".to_owned()] {
         let (s, _, _) = raw(
@@ -349,56 +178,19 @@ async fn the_privacy_text_etag_304_cors_and_status() {
         (vec!["fh2".to_owned()], 8140, fi_protocol::seat::PROTOCOL)
     );
     assert_eq!(st.privacy.version, t.policy());
-    assert!(st.privacy.enforced);
     assert!(v.get("lobbyCa").is_none() && v.get("reportKinds").is_none());
     let (s, _, b) = raw(&t, Method::GET, "/ping", &[], None).await;
     assert_eq!((s, b.len()), (StatusCode::NO_CONTENT, 0));
 }
 
 #[tokio::test]
-async fn friends_request_accept_decline_and_the_list() {
+async fn the_friends_list_and_its_states() {
     let t = T::new();
     let ann = t.player("Ann", 1).await;
-    let bob = t.player("Bob", 2).await;
+    t.player("Bob", 2).await;
     let cid = t.player("Cid", 3).await;
-    let (s, v) = t
-        .post("/seat/v1/friends", &ann, json!({"name": "BOB"}))
-        .await;
-    assert_eq!(
-        (s, v),
-        (StatusCode::OK, json!({"name": "Bob", "state": "pending"}))
-    );
-    for (who, name, status, want) in [
-        (&ann, "bob", 409, "FRIEND_PENDING"),
-        (&ann, "Ann", 400, "FRIEND_SELF"),
-        (&ann, "Nobody", 404, "FRIEND_UNKNOWN"),
-    ] {
-        let (s, e) = t.post("/seat/v1/friends", who, json!({"name": name})).await;
-        assert_eq!((s.as_u16(), code(&e)), (status, Some(want)));
-    }
-    let l = t.get("/seat/v1/friends", &bob).await.1;
-    assert_eq!(l["incoming"][0]["name"], "Ann");
-    assert_eq!(l["incoming"][0]["since"], T0 / 1000);
-    assert_eq!(l["incoming"][0]["profiles"].as_array().unwrap().len(), 3);
-    assert_eq!(
-        t.get("/seat/v1/friends", &ann).await.1["outgoing"][0]["name"],
-        "Bob"
-    );
-    let (s, e) = t.post("/seat/v1/friends/Cid/accept", &bob, json!({})).await;
-    assert_eq!((s.as_u16(), code(&e)), (404, Some("REQUEST_NOT_FOUND")));
-    let (s, _) = t.post("/seat/v1/friends/ann/accept", &bob, json!({})).await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    let (s, e) = t
-        .post("/seat/v1/friends", &bob, json!({"name": "Ann"}))
-        .await;
-    assert_eq!((s.as_u16(), code(&e)), (409, Some("FRIEND_EXISTS")));
-    // A request to someone who asked first accepts.
-    t.post("/seat/v1/friends", &cid, json!({"name": "Ann"}))
-        .await;
-    let (_, v) = t
-        .post("/seat/v1/friends", &ann, json!({"name": "cid"}))
-        .await;
-    assert_eq!(v["state"], "accepted");
+    t.befriend("Ann", "Bob");
+    t.befriend("Ann", "Cid");
     // States: online for signed-in friends, then offline after sign-out; order and fields.
     let l: fi_protocol::seat::FriendLists =
         serde_json::from_value(t.get("/seat/v1/friends", &ann).await.1).unwrap();
@@ -414,7 +206,7 @@ async fn friends_request_accept_decline_and_the_list() {
         "/seat/v1/sessions",
         None,
         IP,
-        Some(json!({"name": "Bob", "pin": PIN})),
+        Some(identity("Bob")),
     )
     .await;
     let l = t.get("/seat/v1/friends", &ann).await.1;
@@ -431,25 +223,13 @@ async fn friends_request_accept_decline_and_the_list() {
             .is_some_and(|s| s.ends_with('Z'))
     );
     assert_eq!(l["friends"][1]["state"], "offline");
-    // Delete: unfriend, and 204 when nothing is there.
-    for _ in 0..2 {
-        let (s, _) = t.delete("/seat/v1/friends/Bob", &ann).await;
-        assert_eq!(s, StatusCode::NO_CONTENT);
-    }
-    assert_eq!(
-        t.get("/seat/v1/friends", &ann).await.1["friends"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_long_poll_holds_until_the_cursor_moves_and_one_poll_per_token() {
     let t = Arc::new(T::new());
     let ann = t.player("Ann", 1).await;
-    let bob = t.player("Bob", 2).await;
+    t.player("Bob", 2).await;
     let cursor = t.get("/seat/v1/friends", &ann).await.1["cursor"]
         .as_u64()
         .unwrap();
@@ -467,15 +247,14 @@ async fn the_long_poll_holds_until_the_cursor_moves_and_one_poll_per_token() {
     };
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(!poll.is_finished(), "held while nothing changes");
-    t.post("/seat/v1/friends", &bob, json!({"name": "Ann"}))
-        .await;
+    t.befriend("Ann", "Bob");
     let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(5), poll)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(s, StatusCode::OK);
     assert!(v["cursor"].as_u64().unwrap() > cursor);
-    assert_eq!(v["incoming"][0]["name"], "Bob");
+    assert_eq!(v["friends"][0]["name"], "Bob");
     // One open poll per token: a second poll answers the first at once.
     let cursor = v["cursor"].as_u64().unwrap();
     let first = {
@@ -571,6 +350,8 @@ async fn reports_one_open_codes_and_no_kind() {
     assert_eq!((s.as_u16(), code(&e)), (429, Some("RATE_LIMITED")));
     let (s, _) = t.delete("/seat/v1/reports", &ann).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, e) = t.delete("/seat/v1/reports", &ann).await;
+    assert_eq!((s.as_u16(), code(&e)), (404, Some("REPORT_NOT_FOUND")));
     assert_eq!(
         t.get("/seat/v1/reports", &ann).await.1,
         json!({"report": null})
@@ -578,26 +359,18 @@ async fn reports_one_open_codes_and_no_kind() {
 }
 
 #[tokio::test]
-async fn self_delete_frees_the_name_ends_presences_and_is_open_to_a_banned_name() {
+async fn self_delete_ends_presences_and_is_open_to_a_banned_name() {
     let t = T::new();
     let ann = t.player("Ann", 1).await;
     let bob = t.player("Bob", 2).await;
-    t.befriend(("Ann", &ann), ("Bob", &bob)).await;
-    let (s, e) = anon(
-        &t,
-        Method::DELETE,
-        "/seat/v1/profiles/Ann",
-        json!({"pin": "111112"}),
-    )
-    .await;
-    assert_eq!((s.as_u16(), code(&e)), (401, Some("PIN_WRONG")));
-    let (s, e) = anon(
-        &t,
-        Method::DELETE,
-        "/seat/v1/profiles/Ghost",
-        json!({"pin": PIN}),
-    )
-    .await;
+    t.befriend("Ann", "Bob");
+    let erase = async |name: &str, by: &str| {
+        let path = format!("/seat/v1/profiles/{name}");
+        anon(&t, Method::DELETE, &path, identity(by)).await
+    };
+    let (s, e) = erase("Ann", "Bob").await;
+    assert_eq!((s.as_u16(), code(&e)), (401, Some("TOKEN_INVALID")));
+    let (s, e) = erase("Ghost", "Ghost").await;
     assert_eq!((s.as_u16(), code(&e)), (404, Some("PROFILE_NOT_FOUND")));
     t.app.registry().ban("Ann", false, T0).unwrap();
     let (s, e) = t.sign_in("Ann", IP).await;
@@ -608,13 +381,7 @@ async fn self_delete_frees_the_name_ends_presences_and_is_open_to_a_banned_name(
         (401, Some("PRESENCE_NOT_FOUND")),
         "a ban ends it"
     );
-    let (s, _) = anon(
-        &t,
-        Method::DELETE,
-        "/seat/v1/profiles/ann",
-        json!({"pin": PIN}),
-    )
-    .await;
+    let (s, _) = erase("ann", "Ann").await;
     assert_eq!(
         s,
         StatusCode::NO_CONTENT,
@@ -626,29 +393,14 @@ async fn self_delete_frees_the_name_ends_presences_and_is_open_to_a_banned_name(
             .unwrap()
             .is_empty()
     );
-    let (s, _) = anon(
-        &t,
-        Method::POST,
-        "/seat/v1/profiles",
-        json!({"name": "Ann"}),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED, "the name is free at once");
 }
 
 #[tokio::test]
-async fn a_banned_ip_hash_cannot_register_or_sign_in() {
+async fn a_banned_ip_hash_cannot_sign_in() {
     let t = T::new();
-    t.register_only("Ann", IP).await;
     t.sign_in("Ann", IP).await;
     t.app.registry().ban("Ann", true, T0).unwrap();
-    let (s, e) = anon(
-        &t,
-        Method::POST,
-        "/seat/v1/profiles",
-        json!({"name": "Other"}),
-    )
-    .await;
+    let (s, e) = t.sign_in("Other", IP).await;
     assert_eq!((s.as_u16(), code(&e)), (403, Some("BANNED")));
     t.app.registry().unban("Ann").unwrap();
     let (s, _) = t.sign_in("Ann", IP).await;
@@ -661,7 +413,7 @@ async fn create_ann(t: &T) -> (StatusCode, Value) {
         "/seat/v1/sessions",
         None,
         IP,
-        Some(json!({"name": "Ann", "pin": PIN})),
+        Some(identity("Ann")),
     )
     .await
 }
@@ -669,19 +421,6 @@ async fn create_ann(t: &T) -> (StatusCode, Value) {
 #[tokio::test]
 async fn game_sessions_heartbeat_take_over_and_end() {
     let t = T::new();
-    t.register_only("Ann", IP).await;
-    let (s, e) = create_ann(&t).await;
-    assert_eq!((s.as_u16(), code(&e)), (403, Some("PRIVACY_REQUIRED")));
-    let token = t.sign_in("Ann", IP).await.1["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    t.put(
-        "/seat/v1/privacy",
-        &token,
-        json!({"accepted": true, "version": t.policy()}),
-    )
-    .await;
     let (s, v) = create_ann(&t).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
     let seat: fi_protocol::seat::GameSession = serde_json::from_value(v.clone()).unwrap();
@@ -713,7 +452,7 @@ async fn game_sessions_heartbeat_take_over_and_end() {
         .await
         .1;
     assert_eq!(st["seated"], 1);
-    // The newest create with the PIN takes the name over at once (no NAME_TAKEN): a new key,
+    // The newest create takes the name over at once (no NAME_TAKEN): a new key,
     // the old one dead, the seat kept.
     let (s, v) = create_ann(&t).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -727,19 +466,10 @@ async fn game_sessions_heartbeat_take_over_and_end() {
     assert_eq!(st["seated"], 1, "one seat per name");
     let path2 = format!("/seat/v1/sessions/{}", v["sessionId"].as_str().unwrap());
     let key2 = v["sessionKey"].as_str().unwrap().to_owned();
-    // A new PIN (owner reset-pin) ends it at its next heartbeat.
-    {
-        let peppers = fi_registry::secrets::Peppers::single([7; 32]);
-        let fresh = fi_registry::pin::hash(&peppers, "730914").unwrap();
-        t.app.registry().set_pin("ann", &fresh).unwrap();
-    }
-    let (s, e) = t.get(&path2, &key2).await;
-    assert_eq!((s.as_u16(), code(&e)), (404, Some("SESSION_NOT_FOUND")));
     let (s, _) = t.delete(&path2, &key2).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    // And the presence made with the old hash ends too.
-    let (s, _) = t.get("/seat/v1/friends", &token).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, e) = t.get(&path2, &key2).await;
+    assert_eq!((s.as_u16(), code(&e)), (404, Some("SESSION_NOT_FOUND")));
 }
 
 #[tokio::test]
@@ -789,6 +519,8 @@ async fn a_lobby_route_takes_the_presence_bearer_and_the_game_header() {
         "/vm/v1/friends",
         "/vm/v1/launcher-policy.json",
         "/seat/v1/keys",
+        "/seat/v1/profiles",
+        "/seat/v1/profiles/Rider",
         "/seat/v1/admin/profiles",
     ] {
         let (s, _) = t.call(Method::GET, path, Some(&p), IP, None).await;
@@ -804,20 +536,8 @@ async fn a_lobby_route_takes_the_presence_bearer_and_the_game_header() {
 }
 
 #[tokio::test]
-async fn reserved_and_the_rate_limited_reads() {
-    let t = T::with(
-        Registry::open_in_memory().unwrap(),
-        fi_lobby::config::Settings {
-            extra_reserved: vec!["Sponsor".into()],
-            name: "Node".into(),
-            ..Default::default()
-        },
-    );
-    let v = t
-        .call(Method::GET, "/seat/v1/profiles/sponsor", None, IP, None)
-        .await
-        .1;
-    assert_eq!(v["reserved"], true);
+async fn the_public_reads_are_rate_limited() {
+    let t = T::new();
     let mut limited = None;
     for i in 0..121 {
         let (s, h, b) = raw(&t, Method::GET, "/seat/v1/status", &[], None).await;
@@ -829,11 +549,7 @@ async fn reserved_and_the_rate_limited_reads() {
             break;
         }
     }
-    assert_eq!(
-        limited,
-        Some(119),
-        "120 reads per minute including the look-up"
-    );
+    assert_eq!(limited, Some(120), "120 reads per minute");
 }
 
 /// Runs last by name: every §12 code but the storage/busy ones was seen by the tests above.
@@ -848,7 +564,7 @@ async fn zz_every_contract_code_is_exercised() {
             .filter(|c| {
                 !matches!(
                     *c,
-                    "SERVICE_UNAVAILABLE" | "REGISTRY_ERROR" | "FRIEND_LIMIT"
+                    "SERVICE_UNAVAILABLE" | "REGISTRY_ERROR"
                     // v1.5 game sessions: exercised in game_sessions.rs (another binary);
                     // GAME_MISMATCH needs a second served game (M2: fm5), QUEUE_FULL 101
                     // sessions, SHUTTING_DOWN the drain of the management stop (M4).
@@ -861,9 +577,8 @@ async fn zz_every_contract_code_is_exercised() {
                     | "IN_LOBBY" | "BARRED" | "LOBBY_FULL" | "INVITE_ONLY" | "FRIENDS_ONLY"
                     | "REQUEST_OPEN" | "REQUEST_LIMIT" | "NOT_LEADER" | "NO_LOBBY"
                     | "NOT_FRIEND" | "FRIEND_OFFLINE" | "PENDING_LIMIT" | "INVITE_NOT_FOUND"
-                    // An Identity Provider's accounts: exercised in identity.rs.
-                    | "TOKEN_INVALID" | "IDENTITY_LOCAL" | "IDENTITY_REMOTE"
-                    | "IDENTITY_UNAVAILABLE"
+                    // The Identity Provider's accounts: exercised in identity.rs.
+                    | "ADDRESS_UNKNOWN" | "IDENTITY_UNAVAILABLE"
                     | "INVITE_EXPIRED" | "REQUEST_GONE" | "REQUEST_ELSEWHERE" | "NOT_ALLOWED"
                 )
             })
@@ -875,7 +590,12 @@ async fn zz_every_contract_code_is_exercised() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     let seen: HashSet<String> = SEEN.lock().unwrap().iter().cloned().collect();
-    panic!("codes not exercised: {seen:?}");
+    let missing: Vec<_> = SeatCode::ALL
+        .iter()
+        .map(|c| c.code())
+        .filter(|c| !seen.contains(*c))
+        .collect();
+    panic!("codes not exercised: among {missing:?}");
 }
 
 /// CR-S154: the overlay's roster and a friend's visible lobby (SEAT_API.md §5.1, §5.3).
@@ -885,11 +605,9 @@ async fn the_lobby_roster_and_the_friends_visible_lobby() {
     let host = t.player("Hosty", 1).await;
     let guest = t.player("Guesty", 2).await;
     let fan = t.player("Fanny", 3).await;
-    t.befriend(("Hosty", &host), ("Guesty", &guest)).await;
-    // Fanny is Guesty's friend only, and asked Hosty.
-    t.befriend(("Guesty", &guest), ("Fanny", &fan)).await;
-    t.post("/seat/v1/friends", &fan, json!({"name": "Hosty"}))
-        .await;
+    t.befriend("Hosty", "Guesty");
+    // Fanny is Guesty's friend only.
+    t.befriend("Guesty", "Fanny");
     let (s, v) = t.get("/seat/v1/lobby", &guest).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["inLobby"], false);
@@ -966,9 +684,8 @@ async fn the_lobby_roster_and_the_friends_visible_lobby() {
         v["players"][1],
         json!({"gamertag": "Guesty", "xuid": roster.players[1].xuid, "isYou": true, "friendState": "none"})
     );
-    // Hosty accepting Fanny makes the lobby visible to her; she sees requestSent→friend.
-    t.post("/seat/v1/friends/Fanny/accept", &host, json!({}))
-        .await;
+    // Hosty becoming Fanny's friend makes the lobby visible to her.
+    t.befriend("Hosty", "Fanny");
     let l = t.get("/seat/v1/friends", &fan).await.1;
     let lobbies: Vec<_> = l["friends"]
         .as_array()
@@ -982,7 +699,7 @@ async fn the_lobby_roster_and_the_friends_visible_lobby() {
     t.app
         .official_upsert(official, "vm-sao-1", "fh2", "freeroam", 8);
     let solo = t.player("Solo", 4).await;
-    t.befriend(("Solo", &solo), ("Fanny", &fan)).await;
+    t.befriend("Solo", "Fanny");
     let (s, _) = t
         .post(
             &format!("/vm/v1/official/{official}/join"),
@@ -1022,7 +739,7 @@ async fn roster_and_friends_carry_the_xuid_of_the_requested_game() {
         pal["token"].as_str().unwrap().to_owned(),
         stranger["token"].as_str().unwrap().to_owned(),
     );
-    t.befriend(("Hosty", &ht), ("Palty", &pt)).await;
+    t.befriend("Hosty", "Palty");
     let id = |v: &Value, game: &str| -> String {
         v["profiles"]
             .as_array()

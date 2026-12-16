@@ -10,7 +10,7 @@ use common::*;
 use fi_lobby::config::Settings;
 use fi_protocol::seat::SeatCode;
 use fi_registry::Registry;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn code(v: &Value) -> Option<&str> {
     v["error"]["code"].as_str()
@@ -23,7 +23,7 @@ async fn create(t: &T, name: &str, ip: &str) -> (StatusCode, Value) {
         "/seat/v1/sessions",
         None,
         ip,
-        Some(json!({"name": name, "pin": PIN})),
+        Some(identity(name)),
     )
     .await
 }
@@ -49,7 +49,7 @@ fn with_capacity(capacity: u32) -> T {
         Registry::open_in_memory().unwrap(),
         Settings {
             capacity,
-            ..Settings::default()
+            ..settings()
         },
     )
 }
@@ -74,9 +74,7 @@ async fn the_game_header_is_required_checked_and_served() {
             req = req.header("x-fi-game", g);
         }
         let mut req = req
-            .body(axum::body::Body::from(
-                json!({"name": "Ann", "pin": PIN}).to_string(),
-            ))
+            .body(axum::body::Body::from(identity("Ann").to_string()))
             .unwrap();
         req.extensions_mut().insert(axum::extract::ConnectInfo(
             format!("{ip}:40000")
@@ -226,7 +224,7 @@ async fn stored_keys_survive_a_restart() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("registry.sqlite");
-    let t = T::with(Registry::open(&db).unwrap(), Settings::default());
+    let t = T::with(Registry::open(&db).unwrap(), common::settings());
     t.player("Ann", 1).await;
     let (s, a) = create(&t, "Ann", "198.51.100.1").await;
     assert_eq!(s, StatusCode::CREATED);
@@ -236,7 +234,7 @@ async fn stored_keys_survive_a_restart() {
     assert_eq!(t.app.registry().session_count().unwrap(), 1);
     drop(t);
     // A new process over the same registry: the key works, idle until heard, then seated.
-    let t2 = T::with(Registry::open(&db).unwrap(), Settings::default());
+    let t2 = T::with(Registry::open(&db).unwrap(), common::settings());
     let st = t2
         .call(Method::GET, "/seat/v1/status", None, "198.51.100.9", None)
         .await

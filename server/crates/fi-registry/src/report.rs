@@ -20,7 +20,7 @@ pub enum ReportError {
     /// 400 `REPORT_INVALID` (a bad `reason`).
     #[error("invalid reason")]
     Invalid,
-    /// 404 `REPORT_UNKNOWN` (no such live, named, unbanned gamertag).
+    /// 404 `REPORT_UNKNOWN` (no such unbanned player here).
     #[error("unknown")]
     Unknown,
     /// 409 `REPORT_ACTIVE` (withdraw the open one first).
@@ -102,7 +102,7 @@ impl Registry {
             return Err(ReportError::Invalid);
         }
         let details = clean_text(details, REPORT_DETAILS_MAX);
-        let other = match self.named(other_name.trim())? {
+        let other = match self.profile_by_name(other_name.trim())? {
             Some(p) if !p.banned => p,
             _ => return Err(ReportError::Unknown),
         };

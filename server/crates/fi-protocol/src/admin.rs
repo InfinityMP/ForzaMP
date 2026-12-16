@@ -3,8 +3,8 @@
 //! [`crate::routes::admin`].
 //!
 //! Errors are the seat envelope `{"error": {code, message, field?, reason?}}` with the bare codes
-//! of [`AdminCode`]. No answer ever carries an IP address, a PIN hash, a token, a key or a
-//! filesystem path; the one PIN an answer carries ([`ResetPinAnswer`]) is redacted in `Debug`.
+//! of [`AdminCode`]. No answer ever carries an IP address, a token, a key or a
+//! filesystem path.
 //! `logs` and `backups` (M2 S8): [`AdminLogs`], [`AdminBackup`].
 
 use crate::seat::Report;
@@ -90,7 +90,7 @@ pub enum AdminCode {
     RequestInvalid,
     /// 413: a body over its cap.
     TooLarge,
-    /// 404: kick, reset-pin, bans.
+    /// 404: kick, bans.
     ProfileNotFound,
     /// 404: reports.
     ReportNotFound,
@@ -348,25 +348,6 @@ pub struct AdminPlayer {
 pub struct AdminPlayers {
     /// Playing, queued, online, then by name.
     pub players: Vec<AdminPlayer>,
-}
-
-/// `POST /admin/v1/players/{gamertag}/reset-pin` → 200 (`no-store`; the only time it is shown).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ResetPinAnswer {
-    /// The registered case.
-    pub gamertag: String,
-    /// The new PIN.
-    pub pin: String,
-}
-
-impl std::fmt::Debug for ResetPinAnswer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ResetPinAnswer")
-            .field("gamertag", &self.gamertag)
-            .field("pin", &"[REDACTED]")
-            .finish()
-    }
 }
 
 /// One ban.

@@ -56,9 +56,6 @@ public interface IServerAdmin
 
     Task<AdminResult<bool>> UnbanAsync(string id, string gamertag);
 
-    /// <summary>The new PIN, which the server shows this once.</summary>
-    Task<AdminResult<string>> ResetPinAsync(string id, string gamertag);
-
     /// <param name="state"><c>open</c>, <c>closed</c> or <c>all</c>.</param>
     Task<AdminResult<IReadOnlyList<AdminReport>>> ReportsAsync(string id, string state);
 
@@ -87,7 +84,7 @@ public interface IServerAdmin
 
     Task<AdminResult<IReadOnlyList<AdminBackup>>> BackupsAsync(string id);
 
-    /// <summary>Downloads a backup into <paramref name="folder"/>; answers the file. The archive holds PIN hashes and keys (warn first over plain http).</summary>
+    /// <summary>Downloads a backup into <paramref name="folder"/>; answers the file. The archive holds the players' accounts and the server's keys (warn first over plain http).</summary>
     Task<AdminResult<string>> DownloadBackupAsync(string id, string backupId, string folder, CancellationToken cancel);
 
     /// <summary>Drains and restarts in place.</summary>

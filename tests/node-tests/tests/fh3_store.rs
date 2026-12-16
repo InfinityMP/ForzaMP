@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
-use common::{Answer, MATE_TAG, ME_TAG, PIN, data_dir, now_ms};
+use common::{Answer, MATE_TAG, ME_TAG, data_dir, now_ms};
 use fi_lobby::clock::FakeClock;
 use fi_lobby::config::{Keys, Settings};
 use fi_node::Node;
@@ -24,10 +24,9 @@ use fi_node::settings::ServerToml;
 use fi_node::tasks::Tasks;
 use fi_node::zipfile::{Reader, Writer};
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
 use http_body_util::BodyExt;
 use rusqlite::Connection;
-use serde_json::json;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -49,7 +48,6 @@ struct Srv {
 fn keys(folder: &Folder) -> Keys {
     let grant = std::fs::read_to_string(folder.key("grant-signing.key")).unwrap();
     Keys {
-        peppers: Peppers::from_file(&folder.key("pin-pepper.key")).unwrap(),
         ip_key: IpHashKey::from_file(&folder.key("ip-hash.key")).unwrap(),
         grant: fi_auth::keys::SigningKeys::parse("keys/grant-signing.key", grant.trim()).unwrap(),
     }
@@ -73,7 +71,7 @@ fn fh3_data(root: &Path) -> PathBuf {
 fn node_on(folder: &Folder, fh3: &Path, clock: Arc<FakeClock>) -> Node {
     let settings = Settings {
         games: vec!["fh2".into(), "fh3".into()],
-        ..Settings::default()
+        ..common::settings()
     };
     let lobby = fi_lobby::App::new(
         Registry::open(&folder.registry()).unwrap(),
@@ -140,45 +138,18 @@ async fn send(router: &Router, mut req: Request<Body>) -> Answer {
     }
 }
 
-/// One name's game session of `game`: `(session key, xuid)`; the name is registered and
-/// consented first when `new`.
+/// One name's game session of `game`: `(session key, xuid)`; the name signs in
+/// first when `new`.
 async fn session(s: &Srv, name: &str, game: &str, new: bool) -> (String, u64) {
     if new {
-        let a = common::seat(
-            &s.router,
-            Method::POST,
-            "/seat/v1/profiles",
-            None,
-            json!({"name": name, "pin": PIN}),
-        )
-        .await;
-        assert_eq!(a.status, StatusCode::CREATED, "{:?}", a.json());
-        let a = common::seat(
-            &s.router,
-            Method::POST,
-            "/seat/v1/presence",
-            None,
-            json!({"name": name, "pin": PIN}),
-        )
-        .await;
-        let token = a.json()["token"].as_str().unwrap().to_owned();
-        let version = Settings::default().privacy.version.clone();
-        let a = common::seat(
-            &s.router,
-            Method::PUT,
-            "/seat/v1/privacy",
-            Some(&token),
-            json!({"accepted": true, "version": version}),
-        )
-        .await;
-        assert_eq!(a.status, StatusCode::NO_CONTENT, "{:?}", a.json());
+        common::presence_of(&s.router, name).await;
     }
     let req = Request::builder()
         .method("POST")
         .uri("/seat/v1/sessions")
         .header("content-type", "application/json")
         .header("x-fi-game", game)
-        .body(Body::from(json!({"name": name, "pin": PIN}).to_string()))
+        .body(Body::from(common::identity(name).to_string()))
         .unwrap();
     let a = send(&s.router, req).await;
     assert_eq!(a.status, StatusCode::CREATED, "{:?}", a.json());
@@ -272,7 +243,7 @@ async fn a_self_delete_and_the_start_purge_take_the_rows_of_every_file() {
         Method::DELETE,
         &format!("/seat/v1/profiles/{ME_TAG}"),
         None,
-        json!({"pin": PIN}),
+        common::identity(ME_TAG),
     )
     .await;
     assert_eq!(gone.status, 204, "{:?}", gone.json());

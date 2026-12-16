@@ -1,8 +1,7 @@
-//! Log capture (its own test binary, so the global subscriber sees every thread): register (minted
-//! and restore), sign-in (right, wrong, unknown), friends with the long-poll, privacy, a report, a
-//! seat session, self delete, a lobby with a code and a request, at TRACE. No line may carry a PIN,
-//! the client address, its ip_hash, a presence token, a session key, a PIN hash, a report's text or
-//! an invite code (SEAT_API.md §1, §7, §9.1; AGENTS.md "Safety").
+//! Log capture (its own test binary, so the global subscriber sees every thread): sign-in (right,
+//! wrong), friends with the long-poll, a report, a seat session, self delete, a lobby with a code
+//! and a request, at TRACE. No line may carry an identity token, the client address, its ip_hash, a
+//! presence token, a session key, a report's text or an invite code (SEAT_API.md §1, §7, §9.1).
 
 mod common;
 
@@ -26,7 +25,7 @@ impl Write for Buf {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn no_pin_address_ip_hash_token_or_code_is_logged() {
+async fn no_token_address_ip_hash_key_or_code_is_logged() {
     let buf = Buf::default();
     let w = buf.clone();
     tracing_subscriber::fmt()
@@ -36,30 +35,22 @@ async fn no_pin_address_ip_hash_token_or_code_is_logged() {
         .init();
     let t = T::new();
     let ip = "203.0.113.77";
-    let (_, minted) = t
-        .call(
-            Method::POST,
-            "/seat/v1/profiles",
-            None,
-            ip,
-            Some(json!({"name": "Minted"})),
-        )
-        .await;
-    let minted_pin = minted["pin"].as_str().unwrap().to_owned();
     let v = t.register("Rider", 1, ip).await;
-    let token = v["token"].as_str().unwrap().to_owned();
-    for (name, pin) in [("Rider", "111112"), ("Nobody", "222223")] {
-        t.call(
+    let presence = v["token"].as_str().unwrap().to_owned();
+    let forged = format!("{}x", token("Rider"));
+    let (s, _) = t
+        .call(
             Method::POST,
             "/seat/v1/presence",
             None,
             ip,
-            Some(json!({"name": name, "pin": pin})),
+            Some(json!({"identityToken": forged})),
         )
         .await;
-    }
+    assert_eq!(s.as_u16(), 401);
+    t.sign_in("Leaver", ip).await;
     let pal = t.player("Pal", 2).await;
-    t.befriend(("Rider", &token), ("Pal", &pal)).await;
+    t.befriend("Rider", "Pal");
     let cursor = t.get("/seat/v1/friends", &pal).await.1["cursor"].clone();
     t.get(
         &format!("/seat/v1/friends?since={}", cursor.as_u64().unwrap() + 1),
@@ -69,7 +60,7 @@ async fn no_pin_address_ip_hash_token_or_code_is_logged() {
     let details = "synthetic-report-text-4711";
     t.post(
         "/seat/v1/reports",
-        &token,
+        &presence,
         json!({"name": "Pal", "reason": "other", "details": details}),
     )
     .await;
@@ -79,11 +70,11 @@ async fn no_pin_address_ip_hash_token_or_code_is_logged() {
             "/seat/v1/sessions",
             None,
             ip,
-            Some(json!({"name": "Rider", "pin": PIN})),
+            Some(identity("Rider")),
         )
         .await;
     let session_key = seat["sessionKey"].as_str().unwrap().to_owned();
-    let code = t.host(&token, LOBBY_A).await["code"]
+    let code = t.host(&presence, LOBBY_A).await["code"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -105,29 +96,24 @@ async fn no_pin_address_ip_hash_token_or_code_is_logged() {
     )
     .await;
     t.get("/vm/v1/seat", &pal).await;
-    let phc = t.app.registry().pin_hash("minted").unwrap().unwrap();
     t.call(
         Method::DELETE,
-        "/seat/v1/profiles/Minted",
+        "/seat/v1/profiles/Leaver",
         None,
         ip,
-        Some(json!({"pin": minted_pin})),
+        Some(identity("Leaver")),
     )
     .await;
 
     let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("registered"), "the capture works: {logs}");
     assert!(logs.contains("report filed") && logs.contains("profile deleted"));
     let ip_hash = fi_registry::ip_hash(&keys().ip_key, ip.parse().unwrap());
     for (what, secret) in [
-        ("pin", PIN),
-        ("minted pin", minted_pin.as_str()),
-        ("pin hash", phc.as_str()),
-        ("wrong pin", "111112"),
-        ("unknown-name pin", "222223"),
+        ("identity token", token("Rider").as_str()),
+        ("forged token", forged.as_str()),
         ("address", ip),
         ("ip_hash", ip_hash.as_str()),
-        ("token", token.as_str()),
+        ("presence token", presence.as_str()),
         ("session key", session_key.as_str()),
         ("report text", details),
         ("invite code", code.as_str()),

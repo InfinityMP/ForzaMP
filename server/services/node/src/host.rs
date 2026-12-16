@@ -356,6 +356,7 @@ pub(crate) fn resolve(
     let lan_port = crate::settings::lan_discovery_port(toml.int("lan_discovery_port"))?;
     let lan_discovery = !args.no_lan_discovery && toml.bool("lan_discovery").unwrap_or(true);
     let listing = crate::announce::Listing::from_toml(toml)?;
+    let identity = crate::settings::identity(toml, public_endpoint.as_deref(), port)?;
     let lobby = Settings {
         client_address,
         trusted_proxies,
@@ -366,7 +367,7 @@ pub(crate) fn resolve(
         games: Vec::new(),
         features: vec!["queue".into()],
         bind,
-        identity: crate::settings::identity(toml)?,
+        identity,
         ..Settings::default()
     };
     Ok(Resolved {
@@ -382,20 +383,14 @@ pub(crate) fn resolve(
 }
 
 fn load_keys(folder: &Folder) -> Result<Keys, String> {
-    use fi_registry::secrets::{IpHashKey, Peppers};
-    let peppers = Peppers::from_file(&folder.key("pin-pepper.key"))
-        .map_err(|_| "keys/pin-pepper.key cannot be read")?;
+    use fi_registry::secrets::IpHashKey;
     let ip_key = IpHashKey::from_file(&folder.key("ip-hash.key"))
         .map_err(|_| "keys/ip-hash.key cannot be read")?;
     let grant_text = std::fs::read_to_string(folder.key("grant-signing.key"))
         .map_err(|_| "keys/grant-signing.key cannot be read")?;
     let grant = fi_auth::keys::SigningKeys::parse("keys/grant-signing.key", grant_text.trim())
         .map_err(|_| "keys/grant-signing.key is malformed")?;
-    Ok(Keys {
-        peppers,
-        ip_key,
-        grant,
-    })
+    Ok(Keys { ip_key, grant })
 }
 
 /// The Ed25519 public key of `keys/<name>` (standard base64 of the 32-byte seed): the agent's
@@ -520,7 +515,7 @@ async fn serve(
         std::time::Duration::from_secs(60),
     )
     .spawn();
-    // Whether the players of an Identity Provider may still play; returns at once without one.
+    // Whether the players here may still play, says the Identity Provider.
     let watching = tokio::spawn(lobby.clone().watch_players());
     // The engine child (M1: the agent role).
     let stop_engine = Arc::new(tokio::sync::Notify::new());
@@ -581,6 +576,15 @@ async fn serve(
     } else {
         crate::upnp::Upnp::off(port)
     };
+    // Players elsewhere reach the server at the address the router gave it.
+    let (reached, mapped) = (lobby.clone(), upnp.clone());
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            every.tick().await;
+            reached.set_external(mapped.external());
+        }
+    });
     admin.attach(crate::admin_api::Network {
         lan: discovery.clone(),
         upnp: upnp.clone(),
@@ -631,7 +635,7 @@ async fn serve(
     }
     if !resolved.upnp {
         say(&format!(
-            "UPnP is off: to play over the internet, forward TCP and UDP {port} to this PC."
+            "UPnP is off: to play over the internet, forward TCP and UDP {port} to this PC and set public_address in server.toml to the address players use."
         ));
     }
     if let Some(a) = &announcer {
@@ -640,9 +644,10 @@ async fn serve(
             a.public_key()
         ));
     }
-    if let Some(i) = &lobby.settings().identity {
-        say(&format!("Players sign in at {}.", i.issuer));
-    }
+    say(&format!(
+        "Players sign in at {}.",
+        lobby.settings().identity.issuer
+    ));
     say(&format!("Data folder: {}", folder.dir.display()));
     if made.token.is_some() {
         say(&token_notice(&folder.admin_token()));

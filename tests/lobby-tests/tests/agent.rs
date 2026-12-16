@@ -57,7 +57,7 @@ fn agent_t_games(agents: Vec<AgentHost>, games: Vec<String>) -> T {
     let settings = Settings {
         agents,
         games,
-        ..Settings::default()
+        ..common::settings()
     };
     let app = App::new(
         Registry::open_in_memory().unwrap(),

@@ -1,13 +1,13 @@
 # fi-lobby: the VM's HTTPS service of OD-253 local-first (SERVER_PLAN.md §1; SEAT_API.md,
-# LOBBY_API.md): MKWMP's seat API (profiles, PIN presences, friends with the ?since long-poll,
-# privacy consent, reports, status, thin seat sessions) over fi-registry, the lobby event
+# LOBBY_API.md): the seat API (presences of Identity Provider accounts, friends with the
+# ?since long-poll, the privacy policy, reports, status, thin seat sessions) over fi-registry, the lobby event
 # stream, player-hosted and Official Lobbies with join requests on the VM's 30 s clock, invite codes,
 # seats and relay grants (claims v2). The only persistent file is registry.sqlite (fi-registry);
 # everything lobby-shaped is memory and ends with the process (the boot epoch). No database server.
 [package]
 name = "fi-lobby"
 version = "0.1.0"
-description = "ForzaMP VM lobby service: the seat API (profiles, presence, friends, consent, reports), lobbies, join requests, seats and relay grants."
+description = "ForzaMP VM lobby service: the seat API (presence, friends, reports), lobbies, join requests, seats and relay grants."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -3,6 +3,7 @@
 //! the file uses is read: comments, `key = value` lines (a basic string, an integer, `true` or
 //! `false`) and the `[games]` table of game folders. Anything else is exit 2 naming the line.
 
+use fi_lobby::routes::identity::IdentitySettings;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,7 +31,7 @@ pub struct ServerToml {
 }
 
 /// The top-level keys this build knows, with their default as the commented line shows it.
-pub const KEYS: [(&str, &str); 18] = [
+pub const KEYS: [(&str, &str); 17] = [
     ("name", "\"ForzaMP\""),
     ("port", "8140"),
     ("bind", "\"0.0.0.0\""),
@@ -43,17 +44,16 @@ pub const KEYS: [(&str, &str); 18] = [
     ("max_lobbies", "-1"),
     ("lan_discovery", "true"),
     ("lan_discovery_port", "8141"),
-    ("registrations_per_hour", "5"),
     ("beholder_url", "\"\""),
     ("public_endpoint", "\"\""),
     ("region", "\"\""),
-    ("identity_url", "\"\""),
+    ("identity_url", "\"https://id.anarqz.dev\""),
     ("identity_internal_url", "\"\""),
 ];
 
-/// Keys removed in M1b (SERVER.md §5: no directory): a file that still has one starts, the key is
-/// ignored with one line and dropped the next time the server writes the file.
-pub const RETIRED: [&str; 2] = ["beholder", "listing"];
+/// Removed keys (SERVER.md §5): a file that still has one starts, the key is ignored with one line
+/// and dropped the next time the server writes the file.
+pub const RETIRED: [&str; 3] = ["beholder", "listing", "registrations_per_hour"];
 
 /// `lan_discovery_port` (SERVER.md §5, §11): 1-65535, default
 /// [`fi_protocol::server::LAN_DISCOVERY_PORT`].
@@ -116,32 +116,38 @@ pub fn game_list(text: &str) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// `identity_url`, `identity_internal_url` and the `public_endpoint` its tokens name. `Ok(None)`:
-/// the server keeps its own accounts.
+/// `identity_url`, `identity_internal_url`, and the public addresses identity tokens may name:
+/// `public_endpoint`, and `public_address` as a player enters it (its port, else `port`).
 pub fn identity(
     toml: &ServerToml,
-) -> Result<Option<fi_lobby::routes::identity::IdentitySettings>, String> {
+    public_address: Option<&str>,
+    port: u16,
+) -> Result<IdentitySettings, String> {
     let origin = |key: &str| match toml.text(key) {
         Some(v) if !fi_identity::origin_ok(v) => Err(format!(
             "server.toml {key}: http(s)://host[:port], no path and no trailing /"
         )),
         v => Ok(v.map(str::to_owned)),
     };
-    let internal = origin("identity_internal_url")?;
-    let Some(issuer) = origin("identity_url")? else {
-        return match internal {
-            Some(_) => Err("server.toml identity_internal_url: needs identity_url".into()),
-            None => Ok(None),
-        };
-    };
-    let audience = origin("public_endpoint")?.ok_or(
-        "server.toml public_endpoint: needed with identity_url (where players reach this server)",
-    )?;
-    Ok(Some(fi_lobby::routes::identity::IdentitySettings {
-        issuer,
-        internal,
-        audience,
-    }))
+    let mut audiences: Vec<String> = origin("public_endpoint")?.into_iter().collect();
+    audiences.extend(public_address.map(|a| {
+        if a.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("http://[{a}]:{port}")
+        } else if a.ends_with(']') || !a.contains(':') {
+            format!("http://{a}:{port}")
+        } else {
+            format!("http://{a}")
+        }
+    }));
+    for a in &mut audiences {
+        a.make_ascii_lowercase();
+    }
+    let default = IdentitySettings::default();
+    Ok(IdentitySettings {
+        issuer: origin("identity_url")?.unwrap_or(default.issuer),
+        internal: origin("identity_internal_url")?,
+        audiences,
+    })
 }
 
 fn parse_value(text: &str) -> Option<Value> {
@@ -302,10 +308,10 @@ mod tests {
     #[test]
     fn retired_directory_keys_are_ignored_and_dropped_at_the_next_write() {
         let t = ServerToml::parse(
-            "name = \"Club\"\nbeholder = \"https://b.example\"\nlisting = true\nlisting = false\n",
+            "name = \"Club\"\nbeholder = \"https://b.example\"\nlisting = true\nlisting = false\nregistrations_per_hour = 5\n",
         )
         .unwrap();
-        assert_eq!(t.retired, ["beholder", "listing"]);
+        assert_eq!(t.retired, ["beholder", "listing", "registrations_per_hour"]);
         assert_eq!(t.text("name"), Some("Club"));
         assert!(!t.values.contains_key("beholder"));
         let again = t.render();
@@ -319,24 +325,32 @@ mod tests {
     }
 
     #[test]
-    fn an_identity_provider_needs_this_servers_own_address() {
-        let of = |t: &str| identity(&ServerToml::parse(t).unwrap());
-        let url = "identity_url = \"https://id.example.net\"\n";
-        let here = "public_endpoint = \"http://192.0.2.10:8140\"\n";
-        assert_eq!(of(here), Ok(None));
-        assert!(of(url).is_err());
-        let s = of(&format!("{url}{here}")).unwrap().unwrap();
+    fn the_network_is_the_default_and_both_public_addresses_count() {
+        let of = |t: &str, at: Option<&str>| identity(&ServerToml::parse(t).unwrap(), at, 8140);
+        assert_eq!(of("", None), Ok(IdentitySettings::default()));
+        let s = of(
+            "identity_url = \"http://192.0.2.9:7999\"\npublic_endpoint = \"https://Play.example.net\"\n",
+            Some("play.example.net"),
+        )
+        .unwrap();
         assert_eq!(
-            (s.issuer.as_str(), s.internal, s.audience.as_str()),
-            ("https://id.example.net", None, "http://192.0.2.10:8140")
+            (s.issuer.as_str(), s.internal),
+            ("http://192.0.2.9:7999", None)
         );
-        assert!(
-            of(&format!(
-                "identity_url = \"https://id.example.net/\"\n{here}"
-            ))
-            .is_err()
+        assert_eq!(
+            s.audiences,
+            ["https://play.example.net", "http://play.example.net:8140"]
         );
-        assert!(of("identity_internal_url = \"http://127.0.0.1:7999\"\n").is_err());
+        for (address, named) in [
+            ("192.0.2.10:9000", "http://192.0.2.10:9000"),
+            ("2001:db8::1", "http://[2001:db8::1]:8140"),
+            ("[2001:db8::1]", "http://[2001:db8::1]:8140"),
+            ("[2001:db8::1]:9000", "http://[2001:db8::1]:9000"),
+        ] {
+            assert_eq!(of("", Some(address)).unwrap().audiences, [named]);
+        }
+        assert!(of("identity_url = \"https://id.example.net/\"\n", None).is_err());
+        assert!(of("public_endpoint = \"play.example.net\"\n", None).is_err());
     }
 
     #[test]

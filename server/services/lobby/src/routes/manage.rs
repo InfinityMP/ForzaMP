@@ -57,11 +57,9 @@ impl App {
         name.clone_into(&mut self.0.name.write().unwrap_or_else(|p| p.into_inner()));
     }
 
-    /// The live privacy policy: served at once by `GET /privacy`; consent to another version no
-    /// longer counts, so every player is asked again (SEAT_API.md §6.3).
+    /// The live privacy policy: served at once by `GET /privacy`.
     pub fn set_privacy(&self, policy: Policy) {
         *self.0.privacy.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(policy);
-        self.hub().bump();
     }
 
     /// The operator's kick (ADMIN_API.md §4.3): the name's stored game sessions end (their keys
@@ -75,7 +73,7 @@ impl App {
     }
 
     /// Ends every presence, game session and lobby seat of `key` after an owner action that
-    /// already changed the registry (ban: `banned`; reset-pin: not).
+    /// already changed the registry (a ban: `banned`).
     pub fn admin_end_name(&self, key: &str, banned: bool) {
         self.end_name(key, banned);
     }

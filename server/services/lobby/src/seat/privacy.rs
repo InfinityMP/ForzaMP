@@ -1,5 +1,5 @@
 //! The node's privacy policy (SEAT_API.md §6): its text (`GET /privacy`), its version (the
-//! lower-case hex SHA-256 of the served bytes) and consent, always enforced (**[FI]**, OD-144).
+//! lower-case hex SHA-256 of the served bytes).
 
 use fi_protocol::seat::PRIVACY_TEXT_MAX;
 use std::path::Path;

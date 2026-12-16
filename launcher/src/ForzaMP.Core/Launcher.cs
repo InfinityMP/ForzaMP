@@ -426,7 +426,7 @@ public sealed partial class Launcher : ILauncher, ILocalApiHost
         _friendsView = friends;
 
         var lobby = _lobbyView;
-        Put(ref lobby, _lobby);
+        Put(ref lobby, WithRequests(_lobby, lobby, friends));
         _lobbyView = lobby;
 
         var invites = _invitesView;

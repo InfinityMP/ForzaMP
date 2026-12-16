@@ -18,7 +18,7 @@ use fi_lobby::config::{Keys, Settings};
 use fi_node::Node;
 use fi_node::game::GamePlane;
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
 use fi_xtsw::{Envelope, Schema, decode_results, encode_params, parse_envelope};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
@@ -33,7 +33,6 @@ fn keys() -> Keys {
     use base64::Engine;
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     Keys {
-        peppers: Peppers::single([7; 32]),
         ip_key: IpHashKey::new([9; 32]),
         grant: SigningKeys::parse("G", &format!("g1:{}", b64(&[0x42; 32]))).unwrap(),
     }
@@ -148,7 +147,7 @@ fn server(games: &[&str]) -> Srv {
     let clock = Arc::new(FakeClock::new(now_ms()));
     let settings = Settings {
         games: games.iter().map(|g| (*g).to_owned()).collect(),
-        ..Settings::default()
+        ..common::settings()
     };
     let lobby = fi_lobby::App::new(Registry::open_in_memory().unwrap(), keys(), settings, clock);
     let fh3 = fh3_data(dir.path());
@@ -174,41 +173,13 @@ async fn open_session(router: &axum::Router, name: &str, game: &str) -> Answer {
         .uri("/seat/v1/sessions")
         .header("content-type", "application/json")
         .header("x-fi-game", game)
-        .body(Body::from(json!({"name": name, "pin": PIN}).to_string()))
+        .body(Body::from(common::identity(name).to_string()))
         .unwrap();
     send(router, req).await
 }
 
 async fn registered(router: &axum::Router, name: &str) {
-    use axum::http::Method;
-    let a = seat(
-        router,
-        Method::POST,
-        "/seat/v1/profiles",
-        None,
-        json!({"name": name, "pin": PIN}),
-    )
-    .await;
-    assert!(a.status.is_success(), "{:?}", a.json());
-    let a = seat(
-        router,
-        Method::POST,
-        "/seat/v1/presence",
-        None,
-        json!({"name": name, "pin": PIN}),
-    )
-    .await;
-    let token = a.json()["token"].as_str().unwrap().to_owned();
-    let version = Settings::default().privacy.version.clone();
-    let p = seat(
-        router,
-        Method::PUT,
-        "/seat/v1/privacy",
-        Some(&token),
-        json!({"accepted": true, "version": version}),
-    )
-    .await;
-    assert_eq!(p.status, StatusCode::NO_CONTENT, "{:?}", p.json());
+    common::presence_of(router, name).await;
 }
 
 /// The session key of a seated `name` for `game` (registered first when `register`).

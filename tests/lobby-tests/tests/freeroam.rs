@@ -38,7 +38,7 @@ fn agent_t() -> T {
     .to_string();
     let settings = Settings {
         agents: parse_agents(&hosts).unwrap(),
-        ..Settings::default()
+        ..common::settings()
     };
     let app = App::new(
         Registry::open_in_memory().unwrap(),

@@ -2,7 +2,7 @@
 //! real data folder (keys, `admin-token`, `server.toml`) under a temporary directory, the router
 //! `forzamp-server` serves (`fi_node::serve_router`), a fake clock for the limits, and synthetic
 //! players registered and seated through the seat API. Every route, the auth failures, the
-//! per-source and global lockouts, the right-token rate, reset-pin shown once, kick ending the
+//! per-source and global lockouts, the right-token rate, kick ending the
 //! game session, settings written back, the privacy text served at once, and stop draining.
 
 mod common;
@@ -11,16 +11,16 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
-use common::{Answer, Client, MATE_TAG, ME_TAG, PIN, data_dir, now_ms, player_on, rpc_raw};
+use common::{Answer, Client, MATE_TAG, ME_TAG, data_dir, now_ms, player_on, rpc_raw};
 use fi_lobby::clock::FakeClock;
-use fi_lobby::config::{Keys, Settings};
+use fi_lobby::config::Keys;
 use fi_node::Node;
 use fi_node::admin_api::{Admin, StartInfo, Stored};
 use fi_node::data::{self, Folder};
 use fi_node::game::GamePlane;
 use fi_node::settings::ServerToml;
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
 use http_body_util::BodyExt;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
@@ -45,7 +45,6 @@ struct Srv {
 fn keys(folder: &Folder) -> Keys {
     let grant = std::fs::read_to_string(folder.key("grant-signing.key")).unwrap();
     Keys {
-        peppers: Peppers::from_file(&folder.key("pin-pepper.key")).unwrap(),
         ip_key: IpHashKey::from_file(&folder.key("ip-hash.key")).unwrap(),
         grant: fi_auth::keys::SigningKeys::parse("keys/grant-signing.key", grant.trim()).unwrap(),
     }
@@ -61,7 +60,7 @@ async fn srv() -> Srv {
     let lobby = fi_lobby::App::new(
         Registry::open(&folder.registry()).unwrap(),
         keys(&folder),
-        Settings::default(),
+        common::settings(),
         clock.clone(),
     );
     let gamedata: BTreeMap<String, PathBuf> = [("fh2".to_owned(), data_dir())].into();
@@ -166,12 +165,12 @@ impl Srv {
         .await
     }
 
-    async fn presence(&self, name: &str, pin: &str) -> Answer {
+    async fn presence(&self, name: &str) -> Answer {
         self.seat(
             Method::POST,
             "/seat/v1/presence",
             None,
-            json!({"name": name, "pin": pin}),
+            common::identity(name),
         )
         .await
     }
@@ -214,7 +213,7 @@ async fn every_read_route_answers_with_the_token_and_no_store() {
         assert!(!text.contains(&dir), "{path} named the data folder");
         assert!(!text.contains(&s.token), "{path} carried the token");
         assert!(!text.contains("192.168."), "{path} carried an address");
-        assert!(!text.contains("$argon2"), "{path} carried a PIN hash");
+        assert!(!text.contains("idp:"), "{path} carried an account id");
     }
     let st = s.get("/admin/v1/status").await;
     assert_eq!(st["version"], fi_node::VERSION);
@@ -438,16 +437,7 @@ async fn players_lists_playing_queued_and_online_names() {
     // A third seated session finds no seat: queued.
     let _c = player_on(&s.router, "Third").await;
     // A presence only.
-    let a = s
-        .seat(
-            Method::POST,
-            "/seat/v1/profiles",
-            None,
-            json!({"name": "Watcher", "pin": PIN}),
-        )
-        .await;
-    assert_eq!(a.status, StatusCode::CREATED);
-    assert_eq!(s.presence("Watcher", PIN).await.status, StatusCode::OK);
+    assert_eq!(s.presence("Watcher").await.status, StatusCode::OK);
     let p = s.get("/admin/v1/players").await;
     let rows: Vec<(String, String, Option<String>)> = p["players"]
         .as_array()
@@ -512,75 +502,12 @@ async fn kick_ends_the_game_session_and_the_player_may_come_back() {
             Method::POST,
             "/seat/v1/sessions",
             None,
-            json!({"name": ME_TAG, "pin": PIN}),
+            common::identity(ME_TAG),
         )
         .await;
     assert_eq!(again.status, StatusCode::CREATED);
     a.key = again.json()["sessionKey"].as_str().unwrap().to_owned();
     assert_eq!(game_status(&a).await, 200);
-}
-
-#[tokio::test]
-async fn reset_pin_answers_the_new_pin_once_and_ends_the_session() {
-    let s = srv().await;
-    let a = player_on(&s.router, ME_TAG).await;
-    let r = s
-        .call(Method::POST, "/admin/v1/players/tester/reset-pin", None)
-        .await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(no_store(&r));
-    let body = r.json();
-    assert_eq!(body["gamertag"], ME_TAG);
-    let pin = body["pin"].as_str().unwrap().to_owned();
-    assert_eq!(pin.len(), 6);
-    assert!(pin.bytes().all(|b| b.is_ascii_digit()));
-    assert_eq!(body.as_object().unwrap().len(), 2);
-    // The old PIN is gone, the new one signs in; the game session ended.
-    assert_eq!(game_status(&a).await, 401);
-    if pin != PIN {
-        let old = s.presence(ME_TAG, PIN).await;
-        assert_eq!(code(&old), "PIN_WRONG");
-    }
-    assert_eq!(s.presence(ME_TAG, &pin).await.status, StatusCode::OK);
-    // No other answer ever shows it again.
-    for path in [
-        "/admin/v1/status",
-        "/admin/v1/players",
-        "/admin/v1/bans",
-        "/admin/v1/reports?state=all",
-        "/admin/v1/settings",
-    ] {
-        let a = s.call(Method::GET, path, None).await;
-        assert!(!String::from_utf8_lossy(&a.body).contains(&pin), "{path}");
-    }
-    // A second reset mints another.
-    let r2 = s
-        .call(Method::POST, "/admin/v1/players/Tester/reset-pin", None)
-        .await;
-    assert_eq!(r2.status, StatusCode::OK);
-    let r = s
-        .call(Method::POST, "/admin/v1/players/Nobody/reset-pin", None)
-        .await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (StatusCode::NOT_FOUND, "PROFILE_NOT_FOUND")
-    );
-}
-
-#[tokio::test]
-async fn a_player_of_an_identity_provider_has_no_pin_to_reset() {
-    let s = srv().await;
-    s.node
-        .lobby
-        .registry()
-        .account_sign_in("https://id.example.net", "u1", ME_TAG, "ip-a", now_ms())
-        .unwrap();
-    let path = format!("/admin/v1/players/{ME_TAG}/reset-pin");
-    let r = s.call(Method::POST, &path, None).await;
-    assert_eq!(
-        (r.status, code(&r).as_str()),
-        (StatusCode::BAD_REQUEST, "REQUEST_INVALID")
-    );
 }
 
 #[tokio::test]
@@ -602,7 +529,7 @@ async fn bans_list_put_and_delete() {
     let since = list["bans"][0]["since"].as_u64().unwrap();
     assert!(since > 1_700_000_000);
     // Banned: no sign-in, no game.
-    assert_eq!(code(&s.presence(ME_TAG, PIN).await), "BANNED");
+    assert_eq!(code(&s.presence(ME_TAG).await), "BANNED");
     assert_eq!(game_status(&a).await, 401);
     // PUT on a banned name updates withIpHash and keeps since.
     s.clock.advance_secs(30);
@@ -651,7 +578,7 @@ async fn bans_list_put_and_delete() {
         assert_eq!(d.status, StatusCode::NO_CONTENT);
     }
     assert_eq!(s.get("/admin/v1/bans").await, json!({"bans": []}));
-    assert_eq!(s.presence(ME_TAG, PIN).await.status, StatusCode::OK);
+    assert_eq!(s.presence(ME_TAG).await.status, StatusCode::OK);
     let d = s.call(Method::DELETE, "/admin/v1/bans/Nobody", None).await;
     assert_eq!(code(&d), "PROFILE_NOT_FOUND");
 }
@@ -661,7 +588,7 @@ async fn reports_are_listed_closed_with_a_fixed_outcome_and_deleted() {
     let s = srv().await;
     let _a = player_on(&s.router, ME_TAG).await;
     let _b = player_on(&s.router, MATE_TAG).await;
-    let token = s.presence(ME_TAG, PIN).await.json()["token"]
+    let token = s.presence(ME_TAG).await.json()["token"]
         .as_str()
         .unwrap()
         .to_owned();

@@ -1,12 +1,17 @@
-//! `fi-load`: N synthetic game sessions against a running forzamp-server. Every player registers, signs in, accepts the privacy text, opens
+//! `fi-load`: N synthetic game sessions against a running forzamp-server. Every player signs in, opens
 //! an fh2 game session, heartbeats per `nextPollMs` and sends a random mix of the game's own
 //! requests (bin/xtsw bodies, the hook's headers). Synthetic names and bytes only.
 //!
 //! ```text
 //! fi-load --server http://127.0.0.1:8160 --players 50 --duration 1800 --seed 1
 //!         [--rate 1.0] [--ramp-ms 2200] [--gamedata DIR] [--admin-token-file F] [--data-dir D]
-//!         [--report FILE]
+//!         [--report FILE] [--identity 127.0.0.1:7999]
 //! ```
+//!
+//! The players' accounts are this tool's own: it is the Identity Provider, at `--identity`, and the
+//! server's `server.toml` must say `identity_url = "https://id.example.net"` and
+//! `identity_internal_url = "http://127.0.0.1:7999"`. `--server` is a loopback address of the server
+//! or its `public_endpoint`.
 //!
 //! Exit code 0 = pass (every family's and the overall p99 at most 250 ms, no SQLITE_BUSY, no
 //! transport error or 5xx), 1 = fail, 2 = bad usage or setup.
@@ -23,7 +28,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const HOST: &str = "gameservices.fh2.forzamotorsport.net";
-const PIN: &str = "482913";
 const TRACK: u32 = 574;
 const CAR: u32 = 461;
 const INIT_LEN: usize = 4717;
@@ -82,13 +86,14 @@ struct Opts {
     data_dir: Option<PathBuf>,
     report: Option<PathBuf>,
     compare: Option<String>,
+    identity: String,
 }
 
 fn usage(why: &str) -> ! {
     eprintln!("fi-load: {why}");
     eprintln!(
         "usage: fi-load --server URL [--players 50] [--duration SECS] [--seed N] [--rate 1.0] \
-         [--ramp-ms 2200] [--gamedata DIR] [--admin-token-file F] [--data-dir D] [--report F]"
+         [--ramp-ms 2200] [--gamedata DIR] [--admin-token-file F] [--data-dir D] [--report F] [--identity ADDRESS]"
     );
     std::process::exit(2);
 }
@@ -106,6 +111,7 @@ fn parse_opts() -> Opts {
         data_dir: None,
         report: None,
         compare: None,
+        identity: "127.0.0.1:7999".into(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -127,6 +133,7 @@ fn parse_opts() -> Opts {
             "--admin-token-file" => o.admin_token_file = Some(val().into()),
             "--data-dir" => o.data_dir = Some(val().into()),
             "--report" => o.report = Some(val().into()),
+            "--identity" => o.identity = val(),
             "--compare" => o.compare = Some(val().trim_end_matches('/').to_owned()),
             _ => usage(&format!("unknown option {a}")),
         }
@@ -391,52 +398,17 @@ impl Player {
         None
     }
 
-    /// Register (or find), sign in, accept the privacy text, open the game session and wait for
-    /// a seat.
+    /// Sign in, open the game session and wait for a seat.
     fn login(&mut self) -> Result<(), String> {
-        let name = self.tag.clone();
+        let who = json!({"identityToken": fi_test_identity::token_for(&self.tag, &self.http.base)});
         let (st, j) = self
-            .seat_retry(
-                "POST",
-                "/seat/v1/profiles",
-                None,
-                &json!({"name": name, "pin": PIN}),
-            )
-            .ok_or("register: transport")?;
-        if st != 201 && st != 409 {
-            return Err(format!("register {st} {j}"));
-        }
-        let (st, j) = self
-            .seat_retry(
-                "POST",
-                "/seat/v1/presence",
-                None,
-                &json!({"name": name, "pin": PIN}),
-            )
+            .seat_retry("POST", "/seat/v1/presence", None, &who)
             .ok_or("presence: transport")?;
         if st != 200 {
             return Err(format!("presence {st} {j}"));
         }
-        let token = j["token"].as_str().ok_or("presence token")?.to_owned();
-        let version = j["privacyVersion"].clone();
         let (st, j) = self
-            .seat_retry(
-                "PUT",
-                "/seat/v1/privacy",
-                Some(&token),
-                &json!({"accepted": true, "version": version}),
-            )
-            .ok_or("privacy: transport")?;
-        if st != 204 {
-            return Err(format!("privacy {st} {j}"));
-        }
-        let (st, j) = self
-            .seat_retry(
-                "POST",
-                "/seat/v1/sessions",
-                None,
-                &json!({"name": name, "pin": PIN}),
-            )
+            .seat_retry("POST", "/seat/v1/sessions", None, &who)
             .ok_or("session: transport")?;
         if st != 201 {
             return Err(format!("session {st} {j}"));
@@ -1019,6 +991,7 @@ fn compare(o: &Opts, other: &str) -> ! {
 
 fn main() {
     let o = parse_opts();
+    fi_test_identity::serve(&o.identity).unwrap_or_else(|e| usage(&format!("--identity: {e}")));
     if let Some(d) = &o.gamedata {
         fi_gamedata::init(d.clone()).unwrap_or_else(|e| usage(&format!("--gamedata: {e}")));
     }
@@ -1176,11 +1149,7 @@ fn main() {
         let _ = writeln!(
             r,
             "| {fam}{} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {bad} |",
-            if counts {
-                ""
-            } else {
-                " (excluded: Argon2 sign-in)"
-            },
+            if counts { "" } else { " (excluded: sign-in)" },
             v.len(),
             pct(v, 0.5),
             pct(v, 0.95),

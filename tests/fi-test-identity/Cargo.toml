@@ -1,0 +1,18 @@
+# The synthetic Identity Provider of the tests and the load tool: it serves its public key on
+# loopback and signs an identity token for any name.
+[package]
+name = "fi-test-identity"
+version = "0.0.0"
+description = "A synthetic Identity Provider for tests."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fi-lobby = { path = "../../server/services/lobby" }
+# The pin of fi-identity.
+identity-token = { git = "https://github.com/InfinityMP/NobodyPlaysLonelyNow", rev = "35fb413fd04986fa2a3c170a686f140f8727a082" }
+
+[lints.rust]
+unsafe_code = "forbid"

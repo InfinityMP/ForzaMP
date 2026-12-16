@@ -38,9 +38,6 @@
   <DataTemplate DataType="{x:Type vm:ServerAdminViewModel}">
     <settings:ServerAdminPage />
   </DataTemplate>
-  <DataTemplate DataType="{x:Type vm:PinRevealViewModel}">
-    <settings:PinReveal />
-  </DataTemplate>
   <DataTemplate DataType="{x:Type vm:OverlayViewModel}">
     <v:OverlayPage />
   </DataTemplate>

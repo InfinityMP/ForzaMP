@@ -1,17 +1,21 @@
 //! Players whose accounts live at an Identity Provider: their identity tokens are checked with its
 //! keys, their friends read with their own token, and whoever it says may no longer play leaves.
-//! A server without [`IdentitySettings`] keeps its own accounts and uses nothing of this.
+//!
+//! A token names the one server it is for by the address its player used, so that no server can use
+//! it at another. This server takes a token for its public address ([`IdentitySettings::audiences`]
+//! and the address its router gave it), and from its own network one for the address the connection
+//! came in at: a private address names a different machine in every network.
 //!
 //! Tokens are kept in memory only, the last one per player, and never logged.
 
 use super::App;
-use super::seat::register_refusal;
 use crate::error::SeatError;
 use crate::hub::EndReason;
 use fi_identity::{Client, Error, TokenError, Verifier, batches, believable};
 use fi_protocol::seat::SeatCode;
-use fi_registry::{Profile, Registry, name_key, pin::StoredPin};
-use std::collections::{HashMap, HashSet};
+use fi_registry::{Profile, Registry, SignInError, name_key};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -35,8 +39,46 @@ pub struct IdentitySettings {
     pub issuer: String,
     /// Where this server calls it instead, when both run on one machine.
     pub internal: Option<String>,
-    /// This server's public address, which its players' tokens name.
-    pub audience: String,
+    /// This server's public addresses, as players enter them.
+    pub audiences: Vec<String>,
+}
+
+impl Default for IdentitySettings {
+    /// The Infinity network's provider, and no public address.
+    fn default() -> Self {
+        Self {
+            issuer: "https://id.anarqz.dev".into(),
+            internal: None,
+            audiences: Vec::new(),
+        }
+    }
+}
+
+/// How a request came in: who is limited and banned by it, and which own address it may name.
+#[derive(Clone)]
+pub(crate) struct Visit {
+    /// The client's ip_hash.
+    pub(crate) hash: String,
+    /// The client's address (never logged).
+    pub(crate) ip: IpAddr,
+    /// The address the connection came in at.
+    pub(crate) local: Option<SocketAddr>,
+}
+
+/// Whether `aud` is the address `at` (or `localhost` for a loopback one).
+fn names(aud: &str, at: SocketAddr) -> bool {
+    let Some(host) = aud.strip_prefix("http://") else {
+        return false;
+    };
+    let at = SocketAddr::new(at.ip().to_canonical(), at.port());
+    let host = if host.parse::<SocketAddr>().is_ok() || host.contains("]:") {
+        host.to_owned()
+    } else if host.ends_with(']') || !host.contains(':') {
+        format!("{host}:80")
+    } else {
+        host.to_owned()
+    };
+    host == at.to_string() || (at.ip().is_loopback() && host == format!("localhost:{}", at.port()))
 }
 
 #[derive(Default)]
@@ -47,7 +89,8 @@ struct KnownKeys {
 
 #[derive(Default)]
 struct Player {
-    token: Option<String>,
+    /// The last token, and this server's address in it.
+    token: Option<(String, String)>,
     seen_ms: i64,
     friends_ms: Option<i64>,
     /// Told gone at this instant (Unix seconds): only a token issued later is taken.
@@ -57,16 +100,20 @@ struct Player {
 /// The provider and what it said so far.
 pub(super) struct Identity {
     client: Arc<Client>,
+    audiences: Vec<String>,
+    /// The address the router gave this server's port.
+    external: Mutex<Option<SocketAddr>>,
     keys: Mutex<KnownKeys>,
     /// One fetch of the keys at a time; the others wait for its answer.
     fetching: tokio::sync::Mutex<()>,
     players: Mutex<HashMap<String, Player>>,
 }
 
-/// The account a token names.
+/// The account a token names, and this server's address in it.
 struct Account {
     uid: String,
     name: String,
+    aud: String,
 }
 
 fn token_invalid(why: &str) -> SeatError {
@@ -94,9 +141,10 @@ impl Identity {
             client: Arc::new(Client::new(
                 &s.issuer,
                 s.internal.as_deref(),
-                &s.audience,
                 "forzamp-server",
             )),
+            audiences: s.audiences.clone(),
+            external: Mutex::default(),
             keys: Mutex::default(),
             fetching: tokio::sync::Mutex::default(),
             players: Mutex::default(),
@@ -125,13 +173,22 @@ impl Identity {
 
     fn verify(&self, token: &str, now: i64) -> Result<fi_identity::Claims, TokenError> {
         match &self.keys().verifier {
-            Some(v) => v.verify(token, Some(self.client.audience()), secs(now)),
+            Some(v) => v.verify(token, None, secs(now)),
             None => Err(TokenError::UnknownKey),
         }
     }
 
+    /// Whether `aud` is an address of this server's that `visit` may name.
+    fn is_here(&self, aud: &str, visit: &Visit) -> bool {
+        let external = *self.external.lock().unwrap_or_else(|p| p.into_inner());
+        self.audiences.iter().any(|a| a == aud)
+            || external.is_some_and(|at| names(aud, at))
+            || (crate::config::is_private_source(visit.ip)
+                && visit.local.is_some_and(|at| names(aud, at)))
+    }
+
     /// The account of a token for this server.
-    async fn check(&self, token: &str, now: i64) -> Result<Account, SeatError> {
+    async fn check(&self, token: &str, visit: &Visit, now: i64) -> Result<Account, SeatError> {
         let mut read = self.verify(token, now);
         if read == Err(TokenError::UnknownKey) {
             let _turn = self.fetching.lock().await;
@@ -157,6 +214,12 @@ impl Identity {
             }
             Err(e) => return Err(token_invalid(&e.to_string())),
         };
+        if !self.is_here(&claims.aud, visit) {
+            return Err(SeatError::new(
+                SeatCode::AddressUnknown,
+                "this server does not know the address you reached it at; its owner can set it as public_endpoint",
+            ));
+        }
         let gone_at = self
             .players()
             .get(&name_key(&claims.name))
@@ -173,14 +236,15 @@ impl Identity {
         Ok(Account {
             uid,
             name: claims.name,
+            aud: claims.aud,
         })
     }
 
     /// Keeps `token` as the player's last; answers whether their friends are due to be read.
-    fn keep(&self, key: &str, token: &str, now: i64) -> bool {
+    fn keep(&self, key: &str, token: &str, aud: &str, now: i64) -> bool {
         let mut players = self.players();
         let p = players.entry(key.to_owned()).or_default();
-        p.token = Some(token.to_owned());
+        p.token = Some((token.to_owned(), aud.to_owned()));
         p.seen_ms = now;
         let due = p.friends_ms.is_none_or(|at| now - at >= FRIENDS_EVERY_MS);
         if due {
@@ -191,28 +255,18 @@ impl Identity {
 }
 
 impl App {
-    pub(super) fn identity(&self) -> Option<&Identity> {
-        self.0.identity.as_ref()
+    pub(super) fn identity(&self) -> &Identity {
+        &self.0.identity
     }
 
-    /// 400 `IDENTITY_REMOTE` when the accounts are not this server's to change.
-    pub(super) fn own_accounts(&self) -> Result<(), SeatError> {
-        match self.identity() {
-            None => Ok(()),
-            Some(_) => Err(SeatError::new(
-                SeatCode::IdentityRemote,
-                "this server's players sign in at its Identity Provider",
-            )),
-        }
-    }
-
-    fn provider(&self) -> Result<&Identity, SeatError> {
-        self.identity().ok_or_else(|| {
-            SeatError::new(
-                SeatCode::IdentityLocal,
-                "this server keeps its own accounts: sign in with name and PIN",
-            )
-        })
+    /// The address the router gave this server's port (UPnP), as it is now: players elsewhere
+    /// reach the server at it.
+    pub fn set_external(&self, at: Option<SocketAddr>) {
+        *self
+            .identity()
+            .external
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = at;
     }
 
     /// The profile of the token's player, made at their first sign-in here, and the credential
@@ -220,23 +274,38 @@ impl App {
     pub(super) async fn check_token(
         &self,
         token: &str,
-        ip: &str,
-    ) -> Result<(Profile, StoredPin), SeatError> {
-        let identity = self.provider()?;
+        visit: &Visit,
+    ) -> Result<(Profile, String), SeatError> {
+        let identity = self.identity();
         let now = self.now();
-        let account = identity.check(token, now).await?;
+        let account = identity.check(token, visit, now).await?;
         let signed_in = self
             .registry()
-            .account_sign_in(identity.issuer(), &account.uid, &account.name, ip, now)
-            .map_err(register_refusal)?;
+            .account_sign_in(
+                identity.issuer(),
+                &account.uid,
+                &account.name,
+                &visit.hash,
+                now,
+            )
+            .map_err(|e| match e {
+                SignInError::Banned => SeatError::new(SeatCode::Banned, "banned from this server"),
+                SignInError::Store(e) => e.into(),
+            })?;
         for old in signed_in.erased {
             self.hub().end_name(&old.key, EndReason::SignOut, now);
             tracing::info!(name = %old.key, "a gamertag passed to another account: its old profile is erased");
             self.profile_erased(old.ids.iter().map(|g| g.xuid).collect())
                 .await;
         }
-        self.keep_token(&signed_in.profile.key, &signed_in.stored.phc, token, now);
-        Ok((signed_in.profile, signed_in.stored))
+        self.keep_token(
+            &signed_in.profile.key,
+            &signed_in.credential,
+            token,
+            &account.aud,
+            now,
+        );
+        Ok((signed_in.profile, signed_in.credential))
     }
 
     /// A fresh token of the player whose session was made with `credential`.
@@ -245,13 +314,14 @@ impl App {
         key: &str,
         credential: &str,
         token: &str,
+        visit: &Visit,
     ) -> Result<(), SeatError> {
         let now = self.now();
-        let account = self.provider()?.check(token, now).await?;
+        let account = self.identity().check(token, visit, now).await?;
         if !Registry::is_account(credential, &account.uid) {
             return Err(token_invalid("the identity token is another player's"));
         }
-        self.keep_token(key, credential, token, now);
+        self.keep_token(key, credential, token, &account.aud, now);
         Ok(())
     }
 
@@ -260,15 +330,16 @@ impl App {
         &self,
         name: &str,
         token: &str,
+        visit: &Visit,
     ) -> Result<Option<Profile>, SeatError> {
         let now = self.now();
-        let account = self.provider()?.check(token, now).await?;
+        let account = self.identity().check(token, visit, now).await?;
         let key = name_key(name);
         if name_key(&account.name) != key {
             return Err(token_invalid("the identity token is another player's"));
         }
         let mut registry = self.registry();
-        match registry.pin_hash(&key)? {
+        match registry.credential(&key)? {
             Some(c) if Registry::is_account(&c, &account.uid) => {
                 Ok(registry.self_delete(&key, &c, now)?)
             }
@@ -276,11 +347,9 @@ impl App {
         }
     }
 
-    fn keep_token(&self, key: &str, credential: &str, token: &str, now: i64) {
-        let Some(identity) = self.identity() else {
-            return;
-        };
-        if !identity.keep(key, token, now) {
+    fn keep_token(&self, key: &str, credential: &str, token: &str, aud: &str, now: i64) {
+        let identity = self.identity();
+        if !identity.keep(key, token, aud, now) {
             return;
         }
         // Off the request: a slow provider delays no seat, and the friends polls see the change.
@@ -290,13 +359,11 @@ impl App {
             match call(&client, move |c| c.friends(&token)).await {
                 Ok(friends) => {
                     let uids: Vec<String> = friends.into_iter().map(|f| f.uid).collect();
-                    app.friends_read(client.issuer(), &key, &credential, &uids);
+                    app.friends_read(&key, &credential, &uids);
                 }
                 Err(e) => {
                     tracing::warn!(name = %key, error = %e, "friends were not read at the Identity Provider");
-                    if let Some(identity) = app.identity()
-                        && let Some(p) = identity.players().get_mut(&key)
-                    {
+                    if let Some(p) = app.identity().players().get_mut(&key) {
                         p.friends_ms = None;
                     }
                 }
@@ -304,14 +371,16 @@ impl App {
         });
     }
 
-    fn friends_read(&self, issuer: &str, key: &str, credential: &str, uids: &[String]) {
+    /// The friends of `key` are the accounts `uids`, says the provider; those who never played here
+    /// are left out.
+    pub fn friends_read(&self, key: &str, credential: &str, uids: &[String]) {
         let now = self.now();
         let changed = {
             let mut registry = self.registry();
-            match registry.pin_hash(key) {
+            match registry.credential(key) {
                 // The gamertag may have passed on meanwhile.
                 Ok(Some(c)) if c == credential => {
-                    registry.set_account_friends(key, issuer, uids, now)
+                    registry.set_account_friends(key, self.identity().issuer(), uids, now)
                 }
                 Ok(_) => Ok(false),
                 Err(e) => Err(e),
@@ -327,46 +396,57 @@ impl App {
     /// One pass of the seat check: asks the provider about every player here and ends those who
     /// may no longer play. Answers how many left; on an error nobody does.
     pub async fn check_players(&self) -> Result<usize, Error> {
-        let Some(identity) = self.identity() else {
-            return Ok(0);
-        };
+        let identity = self.identity();
         let now = self.now();
         let here: HashSet<String> = self.holdings().into_iter().map(|h| h.key).collect();
-        let (keys, tokens): (Vec<String>, Vec<String>) = {
+        // One check names one address of this server, so the players go by the one in their tokens.
+        let mut asked: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+        {
             let mut players = identity.players();
             players.retain(|k, p| here.contains(k) || now - p.seen_ms < FORGET_MS);
-            players
-                .iter()
-                .filter(|(k, _)| here.contains(*k))
-                .filter_map(|(k, p)| Some((k.clone(), p.token.clone()?)))
-                .unzip()
-        };
-        let mut gone: Vec<(usize, String)> = Vec::new();
-        for (n, range) in batches(&tokens).into_iter().enumerate() {
-            if n > 0 {
-                tokio::time::sleep(CHECK_CALL_GAP).await;
+            for (k, p) in players.iter().filter(|(k, _)| here.contains(*k)) {
+                if let Some((token, aud)) = &p.token {
+                    let (keys, tokens) = asked.entry(aud.clone()).or_default();
+                    keys.push(k.clone());
+                    tokens.push(token.clone());
+                }
             }
-            let start = range.start;
-            let asked = tokens[range].to_vec();
-            let answer = call(&identity.client, move |c| c.seats_check(&asked)).await?;
-            gone.extend(answer.gone.into_iter().map(|(i, why)| (start + i, why)));
         }
-        if !believable(gone.len(), tokens.len()) {
+        let players: usize = asked.values().map(|(keys, _)| keys.len()).sum();
+        let mut gone: Vec<(String, String, String)> = Vec::new();
+        let mut first = true;
+        for (aud, (keys, tokens)) in asked {
+            for range in batches(&tokens) {
+                if !std::mem::take(&mut first) {
+                    tokio::time::sleep(CHECK_CALL_GAP).await;
+                }
+                let start = range.start;
+                let (aud, batch) = (aud.clone(), tokens[range].to_vec());
+                let answer = call(&identity.client, move |c| c.seats_check(&aud, &batch)).await?;
+                gone.extend(
+                    answer
+                        .gone
+                        .into_iter()
+                        .map(|(n, why)| (keys[start + n].clone(), tokens[start + n].clone(), why)),
+                );
+            }
+        }
+        if !believable(gone.len(), players) {
             tracing::warn!(
                 gone = gone.len(),
-                players = tokens.len(),
+                players,
                 "the Identity Provider says too many players left at once: not believed"
             );
             return Ok(0);
         }
         let now = self.now();
         let mut ended = 0;
-        for (i, why) in gone {
+        for (key, token, why) in gone {
             let current = {
                 let mut players = identity.players();
-                match players.get_mut(&keys[i]) {
+                match players.get_mut(&key) {
                     // A newer token than the one asked about says they play.
-                    Some(p) if p.token.as_ref() == Some(&tokens[i]) => {
+                    Some(p) if p.token.as_ref().is_some_and(|(t, _)| *t == token) => {
                         p.token = None;
                         p.gone_at = Some(secs(now));
                         true
@@ -375,8 +455,8 @@ impl App {
                 }
             };
             if current {
-                self.end_name(&keys[i], false);
-                tracing::info!(name = %keys[i], reason = %why, "a player may no longer play, says the Identity Provider");
+                self.end_name(&key, false);
+                tracing::info!(name = %key, reason = %why, "a player may no longer play, says the Identity Provider");
                 ended += 1;
             }
         }
@@ -386,9 +466,7 @@ impl App {
     /// Reads the provider's keys, then runs [`Self::check_players`] every 30 s until dropped. The
     /// outcome is logged when it changes.
     pub async fn watch_players(self) {
-        let Some(identity) = self.identity() else {
-            return;
-        };
+        let identity = self.identity();
         {
             let _turn = identity.fetching.lock().await;
             identity.fetch_keys(self.now()).await;
@@ -412,5 +490,42 @@ impl App {
                 last = failed;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names;
+
+    #[test]
+    fn an_address_is_named_exactly() {
+        let at = "192.168.1.20:8140".parse().unwrap();
+        assert!(names("http://192.168.1.20:8140", at));
+        for no in [
+            "https://192.168.1.20:8140",
+            "http://192.168.1.20",
+            "http://192.168.1.2:8140",
+            "http://192.168.1.20:81",
+            "http://localhost:8140",
+            "http://pc:8140",
+        ] {
+            assert!(!names(no, at), "{no}");
+        }
+        assert!(names(
+            "http://192.168.1.20",
+            "192.168.1.20:80".parse().unwrap()
+        ));
+        assert!(names(
+            "http://localhost:8140",
+            "127.0.0.1:8140".parse().unwrap()
+        ));
+        let mapped = "[::ffff:192.168.1.20]:8140".parse().unwrap();
+        assert!(names("http://192.168.1.20:8140", mapped));
+        let v6 = "[2001:db8::1]:8140".parse().unwrap();
+        assert!(names("http://[2001:db8::1]:8140", v6));
+        assert!(names(
+            "http://[2001:db8::1]",
+            "[2001:db8::1]:80".parse().unwrap()
+        ));
     }
 }

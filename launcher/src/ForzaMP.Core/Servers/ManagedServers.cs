@@ -505,8 +505,6 @@ internal sealed class ManagedServers : IServerAdmin, IDisposable
 
     public Task<AdminResult<bool>> UnbanAsync(string id, string gamertag) => Audit(id, $"unban {gamertag}", On(id, c => c.UnbanAsync(gamertag, _host.Life)));
 
-    public Task<AdminResult<string>> ResetPinAsync(string id, string gamertag) => Audit(id, $"reset-pin {gamertag}", On(id, c => c.ResetPinAsync(gamertag, _host.Life)));
-
     public Task<AdminResult<IReadOnlyList<AdminReport>>> ReportsAsync(string id, string state) => On(id, c => c.ReportsAsync(state, _host.Life));
 
     public Task<AdminResult<bool>> CloseReportAsync(string id, string reportId, ReportOutcome outcome) =>

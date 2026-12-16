@@ -1,5 +1,5 @@
 //! The v1.5 lobby and invite routes (SEAT_API.md §15, §16; CR-S158, CR-S159): the presence bearer,
-//! `X-Fi-Game` and consent on every route (`DELETE /seat/v1/lobby` needs no consent), the seat
+//! `X-Fi-Game` on every route, the seat
 //! envelope with bare codes, `no-store` on every answer carrying a seat. The hub keeps the state
 //! (hub/lobbies.rs); here are the header, auth, body rules, buckets and the registry's friendship
 //! reads (lock order: registry, then hub, never both). Logs carry lobby ids only.
@@ -52,18 +52,10 @@ fn refusal(code: SeatCode) -> SeatError {
     SeatError::new(code, message)
 }
 
-/// The caller of a lobby route: the game header first, then the presence (and consent).
-fn caller(
-    app: &App,
-    headers: &HeaderMap,
-    consent: bool,
-) -> Result<(super::Me, String, Who), SeatError> {
+/// The caller of a lobby route: the game header first, then the presence.
+fn caller(app: &App, headers: &HeaderMap) -> Result<(super::Me, String, Who), SeatError> {
     let game = game_header(app, headers, true)?.ok_or_else(game_required)?;
-    let me = if consent {
-        app.member(headers)?
-    } else {
-        app.me(headers)?
-    };
+    let me = app.me(headers)?;
     let who = Who::of(&me.profile, &game, "").ok_or_else(SeatError::storage)?;
     Ok((me, game, who))
 }
@@ -125,7 +117,7 @@ pub(super) async fn list(
     State(app): State<App>,
     headers: HeaderMap,
 ) -> Result<Response, SeatError> {
-    let (me, game, _) = caller(&app, &headers, true)?;
+    let (me, game, _) = caller(&app, &headers)?;
     let now = app.now();
     app.take_seat(|b| b.lobby_list.take(&me.token, now))?;
     let lobbies = app.hub().open_lobbies(&game);
@@ -147,7 +139,7 @@ pub(super) async fn create(
     raw: Body,
 ) -> Result<Response, SeatError> {
     let b: st::LobbyCreate = body(raw).await?;
-    let (me, game, who) = caller(&app, &headers, true)?;
+    let (me, game, who) = caller(&app, &headers)?;
     let name = lobby_name(b.name)?;
     let wcj = who_can_join(b.who_can_join)?.unwrap_or("friends");
     if let Some(c) = b.capacity
@@ -179,7 +171,7 @@ pub(super) async fn join(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, SeatError> {
-    let (me, game, who) = caller(&app, &headers, true)?;
+    let (me, game, who) = caller(&app, &headers)?;
     let key = me.profile.key.clone();
     act(&app, &key)?;
     let is_seated = seated(&app, &key, &game);
@@ -237,7 +229,7 @@ pub(super) async fn join_pin(
     if !st::pin_format_ok(&b.pin.0) {
         return Err(SeatError::invalid("pin", true));
     }
-    let (me, game, who) = caller(&app, &headers, true)?;
+    let (me, game, who) = caller(&app, &headers)?;
     if private_activity(&game).is_none() {
         return Err(refusal(SeatCode::PrivateNotServed));
     }
@@ -279,7 +271,7 @@ pub(super) async fn patch(
     raw: Body,
 ) -> Result<Response, SeatError> {
     let b: st::LobbyPatch = body(raw).await?;
-    let (me, game, _) = caller(&app, &headers, true)?;
+    let (me, game, _) = caller(&app, &headers)?;
     let name = lobby_name(b.name)?;
     let wcj = who_can_join(b.who_can_join)?;
     let key = me.profile.key.clone();
@@ -289,12 +281,12 @@ pub(super) async fn patch(
     Ok(no_store(StatusCode::OK, &st::LobbyAnswer { lobby }))
 }
 
-/// `DELETE /seat/v1/lobby` (§15.5): leave; idempotent, never gated by consent.
+/// `DELETE /seat/v1/lobby` (§15.5): leave; idempotent.
 pub(super) async fn leave(
     State(app): State<App>,
     headers: HeaderMap,
 ) -> Result<StatusCode, SeatError> {
-    let (me, _, _) = caller(&app, &headers, false)?;
+    let (me, _, _) = caller(&app, &headers)?;
     let now = app.now();
     app.hub().leave(&me.profile.key, now);
     Ok(StatusCode::NO_CONTENT)
@@ -306,7 +298,7 @@ pub(super) async fn kick(
     headers: HeaderMap,
     Path(gamertag): Path<String>,
 ) -> Result<StatusCode, SeatError> {
-    let (me, game, _) = caller(&app, &headers, true)?;
+    let (me, game, _) = caller(&app, &headers)?;
     let key = me.profile.key.clone();
     same_game(&app, &key, &game)?;
     act(&app, &key)?;
@@ -325,7 +317,7 @@ pub(super) async fn answer(
     raw: Body,
 ) -> Result<StatusCode, SeatError> {
     let b: st::RequestDecision = body(raw).await?;
-    let (me, game, _) = caller(&app, &headers, true)?;
+    let (me, game, _) = caller(&app, &headers)?;
     let key = me.profile.key.clone();
     same_game(&app, &key, &game)?;
     act(&app, &key)?;
@@ -347,7 +339,7 @@ pub(super) async fn inbox(
     headers: HeaderMap,
     Query(q): Query<Since>,
 ) -> Result<Response, SeatError> {
-    let (me, game, _) = caller(&app, &headers, true)?;
+    let (me, game, _) = caller(&app, &headers)?;
     let now = app.now();
     app.take_seat(|b| b.invites_get.take(&me.token, now))?;
     if let Some(since) = q.since {
@@ -365,7 +357,7 @@ pub(super) async fn send(
     raw: Body,
 ) -> Result<Response, SeatError> {
     let b: st::InviteSend = body(raw).await?;
-    let (me, game, who) = caller(&app, &headers, true)?;
+    let (me, game, who) = caller(&app, &headers)?;
     let key = me.profile.key.clone();
     let now = app.now();
     app.take_seat(|bk| bk.invite_send.take(&key, now))?;
@@ -374,7 +366,7 @@ pub(super) async fn send(
         let r = app.registry();
         let to = r
             .profile(&to_key)?
-            .filter(|p| !p.banned && !p.needs_name())
+            .filter(|p| !p.banned)
             .map(|p| (p.key.clone(), p.gamertag.clone()));
         let friend = to.is_some() && to_key != key && r.are_friends(&key, &to_key)?;
         (to, friend)
@@ -396,7 +388,7 @@ pub(super) async fn accept(
     headers: HeaderMap,
     Path(invite_id): Path<String>,
 ) -> Result<Response, SeatError> {
-    let (me, game, who) = caller(&app, &headers, true)?;
+    let (me, game, who) = caller(&app, &headers)?;
     let key = me.profile.key.clone();
     if !seated(&app, &key, &game) {
         return Err(refusal(SeatCode::SessionRequired));
@@ -416,7 +408,7 @@ pub(super) async fn decline(
     headers: HeaderMap,
     Path(invite_id): Path<String>,
 ) -> Result<StatusCode, SeatError> {
-    let (me, _, _) = caller(&app, &headers, true)?;
+    let (me, _, _) = caller(&app, &headers)?;
     app.hub().decline_invite(&me.profile.key, &invite_id);
     Ok(StatusCode::NO_CONTENT)
 }

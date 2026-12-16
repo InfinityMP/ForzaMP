@@ -41,6 +41,21 @@ public sealed partial class Launcher
         return ((id, api.Game!), api, game || _local.Instance.ParentPid != 0 || _local.Overlay.IsOpen);
     }
 
+    /// <summary>
+    /// The lobby with the friend requests between its players and the player: the server knows the friends only, the
+    /// requests are in the network's list. The same view as <paramref name="shown"/> keeps its list, so nothing is drawn again.
+    /// </summary>
+    internal static LobbyView WithRequests(LobbyView lobby, LobbyView shown, FriendsView friends)
+    {
+        LobbyFriendState State(LobbyPlayer p) => p.IsYou || p.FriendState == LobbyFriendState.Friend ? p.FriendState
+            : friends.Incoming.Any(r => r.Name.Equals(p.Gamertag, StringComparison.OrdinalIgnoreCase)) ? LobbyFriendState.WantsToBeFriend
+            : friends.Outgoing.Any(r => r.Name.Equals(p.Gamertag, StringComparison.OrdinalIgnoreCase)) ? LobbyFriendState.RequestSent
+            : p.FriendState;
+        LobbyPlayer[] players = [.. lobby.Players.Select(p => p with { FriendState = State(p) })];
+        return players.SequenceEqual(lobby.Players) ? lobby
+            : lobby with { Players = players.SequenceEqual(shown.Players) ? shown.Players : players };
+    }
+
     private void SetLobby(LobbyView view) => Mutate(() => _lobby = view);
 
     /// <summary>

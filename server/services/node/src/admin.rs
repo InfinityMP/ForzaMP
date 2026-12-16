@@ -1,8 +1,8 @@
 //! `forzamp-server admin …` (SERVER.md §10, SEAT_API.md §11): the owner's commands on the
 //! server's machine. They open the data folder's `registry.sqlite` directly; a running server
-//! sees a ban, reset, kick or new PIN at the name's next request (its presences and game session
+//! sees a ban, reset or kick at the name's next request (its presences and game session
 //! end). `reset` then purges the name's game rows from `game.sqlite` (DESIGN.md §7.3). Each change writes one audit line (name key or report id, action, time) to standard
-//! error; never a PIN (`reset-pin` prints the new one on standard output only). M1: `--json`,
+//! error. M1: `--json`,
 //! `list`, `wipe-data` and `rotate-token` come with M2/M4 (`backup`, `restore` and `check` are
 //! commands of their own: `cli.rs`, `check.rs`).
 
@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: forzamp-server admin [--data <dir>] ban <gamertag> [--with-ip-hash] | unban <gamertag> | kick <gamertag> | reset <gamertag> [--unlock] | reset-pin <gamertag> | reports [open|closed|all] | report close <id> actioned|dismissed|duplicate | report delete <id>"
+        "usage: forzamp-server admin [--data <dir>] ban <gamertag> [--with-ip-hash] | unban <gamertag> | kick <gamertag> | reset <gamertag> | reports [open|closed|all] | report close <id> actioned|dismissed|duplicate | report delete <id>"
     );
     ExitCode::from(2)
 }
@@ -61,8 +61,6 @@ fn owner(data: &Path, action: &str, args: &[String]) -> ExitCode {
             }
             None => false,
         }),
-        ("reset", Some("--unlock")) => registry.unlock(name),
-        ("reset-pin", None) => return reset_pin(data, &mut registry, &key, now),
         _ => return usage(),
     };
     match done {
@@ -104,59 +102,6 @@ fn purge_game(data: &Path, xuids: &[u64]) {
             );
         }
     }
-}
-
-/// `reset-pin` (SEAT.md Q2): a minted PIN under the current pepper, printed once; friends, ids and
-/// consent stay.
-fn reset_pin(data: &Path, registry: &mut Registry, key: &str, now: i64) -> ExitCode {
-    match registry.profile(key) {
-        Ok(Some(p)) if !p.needs_name() => {}
-        Ok(_) => {
-            eprintln!("forzamp-server: no such name");
-            return ExitCode::from(1);
-        }
-        Err(e) => {
-            eprintln!("forzamp-server: {e}");
-            return ExitCode::from(70);
-        }
-    }
-    match registry.has_account(key) {
-        Ok(false) => {}
-        Ok(true) => {
-            eprintln!(
-                "forzamp-server: this player signs in at the Identity Provider and has no PIN"
-            );
-            return ExitCode::from(1);
-        }
-        Err(e) => {
-            eprintln!("forzamp-server: {e}");
-            return ExitCode::from(70);
-        }
-    }
-    use crate::manage::PinError;
-    let made = crate::manage::peppers(data).and_then(|p| crate::manage::mint_pin(&p));
-    let (pin, stored) = match made {
-        Ok(m) => m,
-        Err(PinError::Pepper) => {
-            eprintln!("forzamp-server: keys/pin-pepper.key cannot be read");
-            return ExitCode::from(4);
-        }
-        Err(PinError::Random) => {
-            eprintln!("forzamp-server: the random source failed");
-            return ExitCode::from(70);
-        }
-        Err(PinError::Hash) => {
-            eprintln!("forzamp-server: the PIN could not be hashed");
-            return ExitCode::from(70);
-        }
-    };
-    if let Err(e) = crate::manage::store_pin(registry, key, &stored) {
-        eprintln!("forzamp-server: {e}");
-        return ExitCode::from(70);
-    }
-    audit(&format!("name={key}"), "reset-pin", now);
-    println!("{pin}");
-    ExitCode::SUCCESS
 }
 
 fn reports(data: &Path, args: &[String]) -> ExitCode {
@@ -255,9 +200,7 @@ pub fn main(args: &[String]) -> i32 {
         return 4;
     };
     let code = match rest.first().map(String::as_str) {
-        Some(action @ ("ban" | "unban" | "kick" | "reset" | "reset-pin")) => {
-            owner(&dir, action, &rest[1..])
-        }
+        Some(action @ ("ban" | "unban" | "kick" | "reset")) => owner(&dir, action, &rest[1..]),
         Some("reports") => reports(&dir, &rest[1..]),
         Some("report") => report(&dir, &rest[1..]),
         _ => usage(),

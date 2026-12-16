@@ -14,11 +14,12 @@ use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use fi_auth::keys::SigningKeys;
 use fi_lobby::clock::FakeClock;
-use fi_lobby::config::{Keys, Settings};
+use fi_lobby::config::Keys;
 use fi_node::Node;
 use fi_node::game::GamePlane;
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
+pub use fi_test_identity::settings;
 use fi_xtsw::{Envelope, Schema, decode_results, encode_params, parse_envelope};
 use http_body_util::BodyExt;
 use serde_json::{Value as Json, json};
@@ -36,7 +37,6 @@ pub const MATE: u64 = 2_535_200_000_000_202;
 pub const ME_TAG: &str = "Tester";
 /// The second player's synthetic name.
 pub const MATE_TAG: &str = "Mate";
-pub const PIN: &str = "482913";
 /// A real route and car of the game data (Castelletto High Speed, Supra), T-S2 §8.9.
 pub const TRACK: u32 = 574;
 pub const CAR: u32 = 461;
@@ -59,7 +59,6 @@ fn b64(bytes: &[u8]) -> String {
 
 fn keys() -> Keys {
     Keys {
-        peppers: Peppers::single([7; 32]),
         ip_key: IpHashKey::new([9; 32]),
         grant: SigningKeys::parse("G", &format!("g1:{}", b64(&[0x42; 32]))).unwrap(),
     }
@@ -154,7 +153,7 @@ pub async fn start_on_files() -> Run {
 
 async fn start_with(dir: tempfile::TempDir, registry: Registry) -> Run {
     let clock = Arc::new(FakeClock::new(now_ms()));
-    let lobby = fi_lobby::App::new(registry, keys(), Settings::default(), clock.clone());
+    let lobby = fi_lobby::App::new(registry, keys(), settings(), clock.clone());
     let gamedata: BTreeMap<String, PathBuf> = [("fh2".to_owned(), data_dir())].into();
     let game = GamePlane::open(&dir.path().join("game.sqlite"), &gamedata).unwrap();
     let node = Node {
@@ -172,43 +171,34 @@ async fn start_with(dir: tempfile::TempDir, registry: Registry) -> Run {
     }
 }
 
-/// Registers `name`, accepts the policy and opens its fh2 game session.
-pub async fn player_on(router: &Router, name: &str) -> Client {
-    let a = seat(
-        router,
-        Method::POST,
-        "/seat/v1/profiles",
-        None,
-        json!({"name": name, "pin": PIN}),
-    )
-    .await;
-    assert_eq!(a.status, StatusCode::CREATED, "{:?}", a.json());
+/// The body of a sign-in or an erasure by `name`.
+pub fn identity(name: &str) -> Json {
+    json!({"identityToken": fi_test_identity::token(name)})
+}
+
+/// Signs `name` in on `router`: its presence token.
+pub async fn presence_of(router: &Router, name: &str) -> String {
     let a = seat(
         router,
         Method::POST,
         "/seat/v1/presence",
         None,
-        json!({"name": name, "pin": PIN}),
+        identity(name),
     )
     .await;
     assert_eq!(a.status, StatusCode::OK, "{:?}", a.json());
-    let token = a.json()["token"].as_str().unwrap().to_owned();
-    let version = Settings::default().privacy.version.clone();
-    let a = seat(
-        router,
-        Method::PUT,
-        "/seat/v1/privacy",
-        Some(&token),
-        json!({"accepted": true, "version": version}),
-    )
-    .await;
-    assert_eq!(a.status, StatusCode::NO_CONTENT, "{:?}", a.json());
+    a.json()["token"].as_str().unwrap().to_owned()
+}
+
+/// Signs `name` in and opens its fh2 game session.
+pub async fn player_on(router: &Router, name: &str) -> Client {
+    presence_of(router, name).await;
     let a = seat(
         router,
         Method::POST,
         "/seat/v1/sessions",
         None,
-        json!({"name": name, "pin": PIN}),
+        identity(name),
     )
     .await;
     assert_eq!(a.status, StatusCode::CREATED, "{:?}", a.json());

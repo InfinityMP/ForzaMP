@@ -36,7 +36,7 @@ pub struct Listing {
     /// Up to 16 of `A-Z a-z 0-9 -`; may be empty.
     pub region: String,
     /// The Identity Provider whose accounts play here (`identity_url`).
-    pub identity: Option<String>,
+    pub identity: String,
 }
 
 impl Listing {
@@ -65,8 +65,11 @@ impl Listing {
         if !region_ok(&region) {
             return Err("server.toml region: up to 16 letters, digits or -".into());
         }
-        let identity = toml.text("identity_url").map(str::to_owned);
-        if identity.as_deref().is_some_and(|i| !endpoint_ok(i)) {
+        let identity = toml.text("identity_url").map_or_else(
+            || fi_lobby::routes::identity::IdentitySettings::default().issuer,
+            str::to_owned,
+        );
+        if !endpoint_ok(&identity) {
             return Err(
                 "server.toml identity_url: a listed server names a public address, http(s)://host[:port]"
                     .into(),
@@ -243,9 +246,7 @@ impl Announcer {
             "meta": {"games": facts.games.join(","), "queued": facts.queued},
             "endpoint": self.listing.endpoint,
         });
-        if let Some(identity) = &self.listing.identity {
-            body["identity"] = identity.as_str().into();
-        }
+        body["identity"] = self.listing.identity.as_str().into();
         body.to_string().into_bytes()
     }
 
@@ -357,16 +358,13 @@ mod tests {
                 beholder: "https://b.example".into(),
                 endpoint: "https://a.example".into(),
                 region: String::new(),
-                identity: None,
+                identity: "https://id.anarqz.dev".into(),
             }))
         );
         assert!(of(&format!("{both}region = \"sa-east\"\n")).is_ok());
         assert!(of(&format!("{both}region = \"South America\"\n")).is_err());
         let named = of(&format!("{both}identity_url = \"https://id.example\"\n"));
-        assert_eq!(
-            named.unwrap().unwrap().identity.as_deref(),
-            Some("https://id.example")
-        );
+        assert_eq!(named.unwrap().unwrap().identity, "https://id.example");
         assert!(
             of(&format!(
                 "{both}identity_url = \"http://192.168.1.5:7999\"\n"

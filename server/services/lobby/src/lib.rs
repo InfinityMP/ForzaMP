@@ -6,7 +6,6 @@
 //! | [`config`] | `FI_LOBBY_*` settings and the key files |
 //! | [`error`] | The error envelope of every refusal |
 //! | [`grant`] | Relay grant claims v2: Ed25519 over `fi-relay-grant-v1\n` ‖ claims (fi-relay's form) |
-//! | [`handout`] | R1's `internal/handout` check and answer (code only, not mounted) |
 //! | [`game`] | The game plane's side: the caller of a game request, free roam in process, friends' presence |
 //! | [`hub`] | Memory: presences, game sessions' seats and queue, the friends cursor, event rings, lobbies, requests, seats, buckets |
 //! | [`network`] | UDP routing hints of `POST /vm/v1/seat/network` (memory only, redacted) |
@@ -27,7 +26,6 @@ pub mod error;
 pub mod freeroam;
 pub mod game;
 pub mod grant;
-pub mod handout;
 pub mod hub;
 pub mod network;
 pub mod relays;

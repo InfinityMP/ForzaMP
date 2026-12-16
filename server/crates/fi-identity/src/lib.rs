@@ -135,19 +135,16 @@ struct CheckAnswer {
 pub struct Client {
     issuer: String,
     base: String,
-    audience: String,
     agent: ureq::Agent,
 }
 
 impl Client {
     /// `issuer`: the provider's public address, which its tokens name. `internal`: where this
-    /// server calls it instead, when both run on one machine. `audience`: this server's own
-    /// public address, which every token for it names. Each must pass [`origin_ok`].
-    pub fn new(issuer: &str, internal: Option<&str>, audience: &str, user_agent: &str) -> Self {
+    /// server calls it instead, when both run on one machine. Each must pass [`origin_ok`].
+    pub fn new(issuer: &str, internal: Option<&str>, user_agent: &str) -> Self {
         Client {
             issuer: issuer.to_owned(),
             base: internal.unwrap_or(issuer).to_owned(),
-            audience: audience.to_owned(),
             agent: ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .max_redirects(0)
@@ -162,11 +159,6 @@ impl Client {
     /// The provider's public address.
     pub fn issuer(&self) -> &str {
         &self.issuer
-    }
-
-    /// This server's address in its players' tokens.
-    pub fn audience(&self) -> &str {
-        &self.audience
     }
 
     fn url(&self, route: &str) -> String {
@@ -206,9 +198,10 @@ impl Client {
         read::<FriendsAnswer>(sent).map(|a| a.friend_accounts)
     }
 
-    /// Which of these tokens' players may no longer play: one of the [`batches`].
-    pub fn seats_check(&self, tokens: &[String]) -> Result<Checked, Error> {
-        let body = serde_json::json!({"aud": self.audience, "tokens": tokens}).to_string();
+    /// Which of these tokens' players may no longer play: one of the [`batches`], all naming this
+    /// server by the same address `audience`.
+    pub fn seats_check(&self, audience: &str, tokens: &[String]) -> Result<Checked, Error> {
+        let body = serde_json::json!({"aud": audience, "tokens": tokens}).to_string();
         let sent = self
             .agent
             .post(self.url("/seats/check"))

@@ -1,25 +1,30 @@
-//! A server whose accounts live at an Identity Provider: sign-in and sessions with identity
+//! The accounts live at an Identity Provider: sign-in and sessions with identity
 //! tokens, friends, who may still play, and a gamertag that passes to another account. The
 //! provider is a small HTTP server on 127.0.0.1 that signs with a synthetic key.
 
 mod common;
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use common::{T, T0};
 use fi_lobby::config::Settings;
 use fi_lobby::routes::identity::IdentitySettings;
+use fi_lobby::serve::LocalAddr;
 use fi_registry::Registry;
+use http_body_util::BodyExt;
 use identity_token::Issuer;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tower::ServiceExt;
 
 const ISSUER: &str = "https://id.example.net";
 const HERE: &str = "https://play.example.net:8140";
+const ALSO_HERE: &str = "http://198.51.100.200:8140";
 const IP: &str = "198.51.100.1";
 /// 32 zero bytes, and 32 bytes of 0x04, as base64url.
 const SEED: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -50,10 +55,10 @@ fn token_at(name: &str, uid: &str, aud: &str, at_ms: i64) -> String {
     )
 }
 
-fn uid_of(token: &str) -> String {
+fn uid_of(token: &str, aud: Option<&str>) -> String {
     issuer("id1", SEED)
         .verifier()
-        .verify_signed(token, Some(HERE))
+        .verify_signed(token, aud)
         .unwrap()
         .uid
         .unwrap()
@@ -74,7 +79,7 @@ async fn keys(State(p): State<Provider>) -> (StatusCode, Json<Value>) {
 
 async fn friends(State(p): State<Provider>, headers: HeaderMap) -> Json<Value> {
     let token = headers["authorization"].to_str().unwrap();
-    let uid = uid_of(token.strip_prefix("Bearer ").unwrap());
+    let uid = uid_of(token.strip_prefix("Bearer ").unwrap(), None);
     let list = p
         .lock()
         .unwrap()
@@ -94,13 +99,14 @@ async fn check(State(p): State<Provider>, Json(body): Json<Value>) -> (StatusCod
     if p.down {
         return (StatusCode::BAD_GATEWAY, Json(json!({})));
     }
-    assert_eq!(body["aud"], HERE);
+    // One check, one address of the server: that of every token in it.
+    let aud = body["aud"].as_str().unwrap();
     let gone: Vec<Value> = body["tokens"]
         .as_array()
         .unwrap()
         .iter()
         .enumerate()
-        .filter(|(_, t)| p.gone.contains(&uid_of(t.as_str().unwrap())))
+        .filter(|(_, t)| p.gone.contains(&uid_of(t.as_str().unwrap(), Some(aud))))
         .map(|(i, _)| json!({"index": i, "reason": "BANNED"}))
         .collect();
     (StatusCode::OK, Json(json!({"gone": gone, "unread": []})))
@@ -118,11 +124,11 @@ async fn server() -> (T, Provider) {
         .with_state(said.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let settings = Settings {
-        identity: Some(IdentitySettings {
+        identity: IdentitySettings {
             issuer: ISSUER.into(),
             internal: Some(internal),
-            audience: HERE.into(),
-        }),
+            audiences: vec![HERE.into(), ALSO_HERE.into()],
+        },
         ..Settings::default()
     };
     (T::with(Registry::open_in_memory().unwrap(), settings), said)
@@ -197,11 +203,8 @@ async fn a_token_signs_in_and_keeps_the_same_profile() {
     let (t, _) = server().await;
     let (_, first) = presence(&t, "Rider", "u1").await;
     assert_eq!(first["name"], "Rider");
-    assert_eq!(first["privacyEnforced"], false);
-    assert_eq!(first["privacyAccepted"], true);
     let (_, again) = presence(&t, "Rider", "u1").await;
     assert_eq!(first["profiles"], again["profiles"]);
-    // No consent of this server's own stands in the way of a seat.
     let s = session(&t, "Rider", "u1").await;
     assert_eq!(s["state"], "seated");
     assert_eq!(s["xuid"], first["profiles"][0]["xuid"]);
@@ -209,13 +212,12 @@ async fn a_token_signs_in_and_keeps_the_same_profile() {
 
     let (_, status) = t.call(Method::GET, "/seat/v1/status", None, IP, None).await;
     assert_eq!(status["identity"], ISSUER);
-    assert_eq!(status["privacy"]["enforced"], false);
 }
 
 #[tokio::test]
 async fn the_providers_gamertags_are_taken_as_they_are() {
     let (t, _) = server().await;
-    // Longer than the games show, a digit first, the provider's signs, a name reserved here; and
+    // Longer than the games show, a digit first, the provider's signs; and
     // two that look the same in a game are two players.
     let names = [
         "Sixteen_Chars-01",
@@ -229,12 +231,6 @@ async fn the_providers_gamertags_are_taken_as_they_are() {
         let s = session(&t, name, &format!("u{i}")).await;
         assert_eq!(s["name"], *name);
         assert!(seen.insert(s["xuid"].to_string()), "{name}");
-        let path = format!("/seat/v1/profiles/{name}");
-        let (_, v) = t.call(Method::GET, &path, None, IP, None).await;
-        assert_eq!(
-            v,
-            json!({"name": name, "registered": true, "reserved": false})
-        );
     }
     let (s, v) = send(
         &t,
@@ -251,7 +247,6 @@ async fn only_a_good_token_for_this_server_is_taken() {
     let now = u64::try_from(T0 / 1000).unwrap();
     let bad = [
         "nonsense".to_owned(),
-        token_at("Rider", "u1", "https://elsewhere.example.net", T0),
         token_at("Rider", "u1", HERE, T0 - 3_600_000),
         // The provider's key id, signed by someone else.
         issuer("id1", OTHER_SEED).sign("rider", "u1", "Rider", HERE, now),
@@ -271,6 +266,65 @@ async fn only_a_good_token_for_this_server_is_taken() {
     assert_eq!(said.lock().unwrap().key_reads, 1);
 }
 
+async fn at(t: &T, aud: &str, client: &str, local: &str) -> (u16, String) {
+    let mut req = axum::http::Request::post("/seat/v1/presence")
+        .header("content-type", "application/json")
+        // Nobody is believed about where they are.
+        .header("host", aud.split("//").nth(1).unwrap())
+        .body(axum::body::Body::from(
+            json!({"identityToken": token_at("Rider", "u1", aud, T0)}).to_string(),
+        ))
+        .unwrap();
+    let client: SocketAddr = client.parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(client));
+    req.extensions_mut()
+        .insert(LocalAddr(local.parse().unwrap()));
+    let res = t.router.clone().oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    (status, code(&v).to_owned())
+}
+
+/// A token is good at the address its player used, and only where that names this very server.
+#[tokio::test]
+async fn a_token_names_an_address_of_this_server() {
+    const LAN: &str = "192.168.1.20:8140";
+    const AT_HOME: &str = "192.168.1.30:4000";
+    const ELSEWHERE: &str = "198.51.100.9:4000";
+    let (t, _) = server().await;
+    let ok = (200, String::new());
+    let no = (421, "ADDRESS_UNKNOWN".to_owned());
+    for here in [HERE, ALSO_HERE] {
+        assert_eq!(at(&t, here, ELSEWHERE, LAN).await, ok);
+    }
+    // The address the connection came in at, from the same network only.
+    let lan = format!("http://{LAN}");
+    assert_eq!(at(&t, &lan, AT_HOME, LAN).await, ok);
+    assert_eq!(at(&t, &lan, ELSEWHERE, LAN).await, no);
+    for other in [
+        "http://192.168.1.21:8140",
+        "http://192.168.1.20:8141",
+        "http://localhost:8140",
+        "https://elsewhere.example.net",
+    ] {
+        assert_eq!(at(&t, other, AT_HOME, LAN).await, no, "{other}");
+    }
+    let loopback = "127.0.0.1:4000";
+    assert_eq!(
+        at(&t, "http://localhost:8140", loopback, "127.0.0.1:8140").await,
+        ok
+    );
+    // The address the router gave, while it does.
+    let outside = "http://203.0.113.5:8140";
+    assert_eq!(at(&t, outside, ELSEWHERE, LAN).await, no);
+    t.app
+        .set_external(Some("203.0.113.5:8140".parse().unwrap()));
+    assert_eq!(at(&t, outside, ELSEWHERE, LAN).await, ok);
+    t.app.set_external(None);
+    assert_eq!(at(&t, outside, ELSEWHERE, LAN).await, no);
+}
+
 #[tokio::test]
 async fn without_the_providers_keys_nobody_is_judged() {
     let (t, said) = server().await;
@@ -287,40 +341,6 @@ async fn without_the_providers_keys_nobody_is_judged() {
         send(&t, "/seat/v1/presence", &token).await.0,
         StatusCode::OK
     );
-}
-
-#[tokio::test]
-async fn each_kind_of_server_refuses_the_others_credentials() {
-    let (t, _) = server().await;
-    let pin = json!({"name": "Rider", "pin": common::PIN});
-    for path in [
-        "/seat/v1/presence",
-        "/seat/v1/sessions",
-        "/seat/v1/profiles",
-    ] {
-        let (s, v) = t
-            .call(Method::POST, path, None, IP, Some(pin.clone()))
-            .await;
-        assert_eq!(
-            (s, code(&v)),
-            (StatusCode::BAD_REQUEST, "IDENTITY_REMOTE"),
-            "{path}"
-        );
-    }
-    let (token, _) = presence(&t, "Rider", "u1").await;
-    let (s, v) = t
-        .post("/seat/v1/friends", &token, json!({"name": "Other"}))
-        .await;
-    assert_eq!((s, code(&v)), (StatusCode::BAD_REQUEST, "IDENTITY_REMOTE"));
-
-    let own = T::new();
-    let (s, v) = send(
-        &own,
-        "/seat/v1/presence",
-        &token_at("Rider", "u1", HERE, T0),
-    )
-    .await;
-    assert_eq!((s, code(&v)), (StatusCode::BAD_REQUEST, "IDENTITY_LOCAL"));
 }
 
 #[tokio::test]
@@ -369,6 +389,26 @@ async fn a_player_told_gone_leaves_and_needs_a_newer_token() {
     said.lock().unwrap().gone.clear();
     t.advance(1);
     session(&t, "Rider", "u1").await;
+}
+
+/// Players who came by different addresses are checked by theirs.
+#[tokio::test]
+async fn players_of_both_addresses_are_checked() {
+    let (t, said) = server().await;
+    let mut seated = Vec::new();
+    for (i, aud) in [HERE, ALSO_HERE, HERE, ALSO_HERE].into_iter().enumerate() {
+        let token = token_at(&format!("Rider{i}"), &format!("u{i}"), aud, t.app.now());
+        let (s, v) = send(&t, "/seat/v1/sessions", &token).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        seated.push(v);
+    }
+    said.lock().unwrap().gone.insert("u3".into());
+    assert_eq!(t.app.check_players().await, Ok(1));
+    let mut left = Vec::new();
+    for s in &seated {
+        left.push(heartbeat(&t, s).await.as_u16());
+    }
+    assert_eq!(left, [200, 200, 200, 404]);
 }
 
 #[tokio::test]

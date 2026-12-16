@@ -170,8 +170,7 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
         {
             throw new ApiException(ApiError.Refused, Strings.SignInAgain) { Code = e.Code, Status = e.Status }; // this device was signed out, or the gamertag is gone
         }
-        return new Presence(v.At("token").Str() ?? throw BadAnswer(), v.At("privacyAccepted").Bool(), v.At("privacyVersion").Str(),
-            v.At("privacyEnforced").Bool() ?? false);
+        return new Presence(v.At("token").Str() ?? throw BadAnswer(), v.At("privacyAccepted").Bool(), v.At("privacyVersion").Str());
     }
 
     /// <summary>The launcher closes: offline at once. Best effort.</summary>

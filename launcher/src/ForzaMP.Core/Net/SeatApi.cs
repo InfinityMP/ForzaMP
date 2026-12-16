@@ -90,13 +90,12 @@ internal sealed record GameSession(string BootId, string SessionId, string Name,
 /// <summary>The server's public status (SEAT_API.md §8).</summary>
 /// <param name="LobbyEndpoint">The server's UDP endpoint as this request reached it; a game session's own <c>udpEndpoint</c> is what the game uses.</param>
 /// <param name="PrivacyVersion">The version of the server's privacy policy (SEAT_API.md §6).</param>
-/// <param name="PrivacyEnforced">The server refuses seats, friends and reports until the policy is accepted.</param>
 /// <param name="Games">The game ids it serves; null when it does not say (then it answers <c>GAME_NOT_SERVED</c> itself).</param>
 /// <param name="Protocol">Its protocol number; only shown: a server is never refused for it.</param>
 /// <param name="Features">What it carries (<c>lobbies</c>, <c>invites</c>, <c>queue</c>, <c>admin</c>, <c>lanDiscovery</c>).</param>
 /// <param name="Lobbies">How many lobbies run, by <c>"&lt;game&gt;-&lt;kind&gt;"</c>.</param>
 internal sealed record SeatStatus(string? BootId, string Name, int SeatsTotal, int Seated, int Queued, string? LobbyEndpoint,
-    string? PrivacyVersion, bool PrivacyEnforced, IReadOnlyList<string>? Games, int? UdpPort, int? Protocol, IReadOnlyList<string> Features,
+    string? PrivacyVersion, IReadOnlyList<string>? Games, int? UdpPort, int? Protocol, IReadOnlyList<string> Features,
     IReadOnlyDictionary<string, int> Lobbies)
 {
     /// <summary>(M1b) The server's recognition key (SERVER.md §3.1: padded base64 of 32 bytes); null from an older server.</summary>
@@ -111,8 +110,7 @@ internal sealed record SeatStatus(string? BootId, string Name, int SeatsTotal, i
 /// <summary>A sign-in's answer at the Identity Provider.</summary>
 /// <param name="PrivacyAccepted">The player accepted the policy as it is now.</param>
 /// <param name="PrivacyVersion">The current policy version.</param>
-/// <param name="PrivacyEnforced">Friends and tokens wait for it.</param>
-internal sealed record Presence(string Token, bool? PrivacyAccepted, string? PrivacyVersion, bool PrivacyEnforced = false);
+internal sealed record Presence(string Token, bool? PrivacyAccepted, string? PrivacyVersion);
 
 internal sealed record FriendList(long Cursor, IReadOnlyList<Friend> Friends, IReadOnlyList<FriendRequest> Incoming, IReadOnlyList<FriendRequest> Outgoing);
 
@@ -267,7 +265,8 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             "SESSION_QUEUED" => new ApiException(ApiError.Queued, Strings.QueuedWait),
             "TOKEN_INVALID" => ApiException.Transient(Strings.CouldNotSignIn), // asked again with a new token
             "IDENTITY_UNAVAILABLE" => new ApiException(ApiError.Transient, Strings.ServerBusy, wait ?? 5),
-            "IDENTITY_LOCAL" or "AUDIENCE_NOT_ALLOWED" => ApiException.Refused(Strings.ServerNotInfinity),
+            "ADDRESS_UNKNOWN" => ApiException.Refused(Strings.ServerAddressUnknown),
+            "AUDIENCE_NOT_ALLOWED" => ApiException.Refused(Strings.ServerNotInfinity),
             "DISCORD_REQUIRED" => ApiException.Refused(Strings.LinkDiscordFirst),
             "PRIVACY_REQUIRED" => ApiException.Refused(Strings.NoConsent), // no consent for the policy as it is now
             "BANNED" => ApiException.Refused(Strings.Banned),
@@ -334,7 +333,7 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             }
         }
         return new SeatStatus(v.At("bootId").Str(), name, (int)total, (int)seated, (int)queued, v.At("lobbyEndpoint").Str(),
-            v.At("privacy").At("version").Str(), v.At("privacy").At("enforced").Bool() ?? false,
+            v.At("privacy").At("version").Str(),
             v.At("games") is { ValueKind: JsonValueKind.Array } games ? Words(games) : null,
             udp, v.At("protocol").Long() is { } protocol ? (int)Math.Clamp(protocol, 0, int.MaxValue) : null,
             v.At("features") is { ValueKind: JsonValueKind.Array } features ? Words(features) : [],
@@ -584,17 +583,19 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
 
     internal static FriendList ParseFriends(JsonElement? v)
     {
-        if (v.At("cursor").Long() is not { } cursor || v.At("friends") is not { ValueKind: JsonValueKind.Array } friends
-            || v.At("incoming") is not { ValueKind: JsonValueKind.Array } incoming || v.At("outgoing") is not { ValueKind: JsonValueKind.Array } outgoing)
+        if (v.At("cursor").Long() is not { } cursor || v.At("friends") is not { ValueKind: JsonValueKind.Array } friends)
         {
             throw ApiException.Transient(Strings.BadAnswerWhy("not a friends list"));
         }
-        static FriendRequest Request(JsonElement r) => new(((JsonElement?)r).At("name").Str() ?? "", Time(((JsonElement?)r).At("since")));
+        // Requests are the Identity Provider's alone: a game server lists friends only.
+        IReadOnlyList<FriendRequest> Requests(string key) => v.At(key) is { ValueKind: JsonValueKind.Array } list
+            ? [.. list.EnumerateArray().Select(r => new FriendRequest(((JsonElement?)r).At("name").Str() ?? "", Time(((JsonElement?)r).At("since"))))]
+            : [];
         return new FriendList(
             cursor,
             [.. friends.EnumerateArray().Select(f => ParseFriend(f))],
-            [.. incoming.EnumerateArray().Select(Request)],
-            [.. outgoing.EnumerateArray().Select(Request)]);
+            Requests("incoming"),
+            Requests("outgoing"));
     }
 
     internal static LobbyKind? Kind(JsonElement? e) => e.Str() switch
@@ -695,13 +696,7 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
                 {
                     continue;
                 }
-                var state = pe.At("friendState").Str() switch
-                {
-                    "friend" => LobbyFriendState.Friend,
-                    "requestSent" => LobbyFriendState.RequestSent,
-                    "wantsToBeFriend" => LobbyFriendState.WantsToBeFriend,
-                    _ => LobbyFriendState.None,
-                };
+                var state = pe.At("friendState").Str() == "friend" ? LobbyFriendState.Friend : LobbyFriendState.None;
                 players.Add(new LobbyPlayer(tag, pe.At("isYou").Bool() ?? false, state) { Xuid = XuidOf(pe.At("xuid")) });
             }
         }

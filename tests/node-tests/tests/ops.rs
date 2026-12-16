@@ -10,9 +10,9 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
-use common::{Answer, CAR, Client, MATE_TAG, ME_TAG, PIN, data_dir, now_ms, rpc, rpc_bytes};
+use common::{Answer, CAR, Client, MATE_TAG, ME_TAG, data_dir, now_ms, rpc, rpc_bytes};
 use fi_lobby::clock::FakeClock;
-use fi_lobby::config::{Keys, Settings};
+use fi_lobby::config::Keys;
 use fi_node::Node;
 use fi_node::admin_api::{Admin, StartInfo, Stored};
 use fi_node::backup;
@@ -23,7 +23,7 @@ use fi_node::settings::ServerToml;
 use fi_node::tasks::Tasks;
 use fi_node::zipfile::Reader;
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
 use http_body_util::BodyExt;
 use rusqlite::Connection;
 use serde_json::{Value as Json, json};
@@ -51,7 +51,6 @@ struct Srv {
 fn keys(folder: &Folder) -> Keys {
     let grant = std::fs::read_to_string(folder.key("grant-signing.key")).unwrap();
     Keys {
-        peppers: Peppers::from_file(&folder.key("pin-pepper.key")).unwrap(),
         ip_key: IpHashKey::from_file(&folder.key("ip-hash.key")).unwrap(),
         grant: fi_auth::keys::SigningKeys::parse("keys/grant-signing.key", grant.trim()).unwrap(),
     }
@@ -61,7 +60,7 @@ fn node_on(folder: &Folder, clock: Arc<FakeClock>) -> Node {
     let lobby = fi_lobby::App::new(
         Registry::open(&folder.registry()).unwrap(),
         keys(folder),
-        Settings::default(),
+        common::settings(),
         clock,
     );
     let gamedata: BTreeMap<String, PathBuf> = [("fh2".to_owned(), data_dir())].into();
@@ -152,32 +151,13 @@ async fn seat_on(
 
 /// Signs `name` in again on `router` (after a restore) and opens a new game session.
 async fn reseat(router: &Router, name: &str) -> Client {
-    let a = seat_on(
-        router,
-        Method::POST,
-        "/seat/v1/presence",
-        None,
-        json!({"name": name, "pin": PIN}),
-    )
-    .await;
-    assert_eq!(a.status, StatusCode::OK, "{:?}", a.json());
-    let token = a.json()["token"].as_str().unwrap().to_owned();
-    let version = Settings::default().privacy.version.clone();
-    let a = seat_on(
-        router,
-        Method::PUT,
-        "/seat/v1/privacy",
-        Some(&token),
-        json!({"accepted": true, "version": version}),
-    )
-    .await;
-    assert_eq!(a.status, StatusCode::NO_CONTENT, "{:?}", a.json());
+    common::presence_of(router, name).await;
     let a = seat_on(
         router,
         Method::POST,
         "/seat/v1/sessions",
         None,
-        json!({"name": name, "pin": PIN}),
+        common::identity(name),
     )
     .await;
     assert_eq!(a.status, StatusCode::CREATED, "{:?}", a.json());
@@ -285,7 +265,7 @@ async fn the_sweeps_delete_what_is_past_its_retention_and_nothing_else() {
             Method::POST,
             "/seat/v1/presence",
             None,
-            json!({"name": ME_TAG, "pin": PIN}),
+            common::identity(ME_TAG),
         )
         .await;
     let token = a.json()["token"].as_str().unwrap().to_owned();
@@ -521,7 +501,6 @@ async fn a_backup_taken_while_players_write_restores_into_an_empty_folder_and_an
         "game.sqlite",
         "server.toml",
         "privacy.md",
-        "keys/pin-pepper.key",
         "keys/ip-hash.key",
         "keys/grant-signing.key",
         // The recognition key (SERVER.md §3.1): a moved server keeps its `hostKey`.
@@ -554,7 +533,7 @@ async fn a_backup_taken_while_players_write_restores_into_an_empty_folder_and_an
     let quick: String = c.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap();
     assert_eq!(quick, "ok");
 
-    // A server on the restored folder: the PINs verify against the restored hashes and keys, and
+    // A server on the restored folder: the accounts find their players again, and
     // the cards and checkpoints are the ones that were taken.
     let restored = data::existing(Some(&target)).unwrap();
     let node = node_on(&restored, Arc::new(FakeClock::new(now_ms())));

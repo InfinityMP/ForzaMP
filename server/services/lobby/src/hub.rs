@@ -313,23 +313,14 @@ impl Request {
 #[allow(missing_docs)]
 pub struct Buckets {
     pub reads: Window,
-    pub reg_create_ip: Window,
-    pub reg_create_global: Window,
     pub presence_ip: Window,
     pub join_ip: Window,
     pub poll: Window,
-    pub reg_verify_global: Window,
-    pub reg_fail_ip: Window,
-    pub reg_fail_global: Window,
     pub friends_get: Window,
-    pub friend_add: Window,
-    pub friend_add_global: Window,
-    pub friend_act: Window,
     pub report_file: Window,
     pub report_file_ip: Window,
     pub report_withdraw: Window,
     pub report_get: Window,
-    pub privacy: Window,
     pub code_name: Window,
     pub code_ip: Window,
     pub code_day_name: Window,
@@ -353,27 +344,17 @@ pub struct Buckets {
 
 impl Default for Buckets {
     fn default() -> Self {
-        use fi_protocol::registry as r;
         use fi_protocol::seat as s;
         Self {
             reads: Window::new(s::READS_PER_MIN, 60),
-            reg_create_ip: Window::new(s::REGISTER_PER_HOUR, 3600),
-            reg_create_global: Window::new(r::GLOBAL_REGISTRATIONS_PER_HOUR, 3600),
             presence_ip: Window::new(s::PRESENCE_PER_MIN, 60),
             join_ip: Window::new(s::JOIN_PER_MIN, 60),
             poll: Window::new(s::POLL_PER_MIN, 60),
-            reg_verify_global: Window::new(r::GLOBAL_VERIFIES_PER_HOUR, 3600),
-            reg_fail_ip: Window::new(r::IP_FAILURES_PER_HOUR, 3600),
-            reg_fail_global: Window::new(r::GLOBAL_FAILURES_PER_HOUR, 3600),
             friends_get: Window::new(s::FRIENDS_GET_PER_MIN, 60),
-            friend_add: Window::new(s::FRIEND_ADD_PER_HOUR, 3600),
-            friend_add_global: Window::new(r::GLOBAL_FRIEND_WRITES_PER_HOUR, 3600),
-            friend_act: Window::new(s::FRIEND_ACT_PER_HOUR, 3600),
             report_file: Window::new(s::REPORT_FILE_PER_DAY, 86_400),
             report_file_ip: Window::new(s::REPORT_FILE_IP_PER_DAY, 86_400),
             report_withdraw: Window::new(s::REPORT_WITHDRAW_PER_DAY, 86_400),
             report_get: Window::new(s::REPORT_GET_PER_MIN, 60),
-            privacy: Window::new(s::PRIVACY_PER_MIN, 60),
             code_name: Window::new(5, 600),
             code_ip: Window::new(5, 600),
             code_day_name: Window::new(20, 86_400),
@@ -435,7 +416,7 @@ pub enum LobbyRefusal {
 /// How a name's last presence ended (its hosted lobby's end reason).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndReason {
-    /// Sign-out, a lapse, self delete, an owner reset or a new PIN.
+    /// Sign-out, a lapse, self delete or an owner reset.
     SignOut,
     /// The owner banned the name.
     Banned,

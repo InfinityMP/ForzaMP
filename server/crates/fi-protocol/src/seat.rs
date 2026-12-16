@@ -1,10 +1,10 @@
 //! DTOs of the VM's seat API (`/seat/v1`, `/privacy`, `/ping`; docs/contracts/SEAT_API.md; OD-253,
-//! CR-S148..S150): profiles, the presence token, name-keyed friends with the `?since` long-poll,
-//! privacy consent, abuse reports, `status`, game sessions, lobbies and invites (v1.5, OD-254). MKWMP's wire, with the **[FI]**
+//! CR-S148..S150): the presence token, name-keyed friends with the `?since` long-poll,
+//! the privacy text, abuse reports, `status`, game sessions, lobbies and invites (v1.5, OD-254). MKWMP's wire, with the **[FI]**
 //! differences of SEAT_API.md §0. Mirror: `packages/contracts/src/seat.ts`. Routes:
 //! [`crate::routes::seat`].
 //!
-//! Errors are `{"error": {"code", "message", "privacyVersion"?}}` with the bare codes of
+//! Errors are `{"error": {"code", "message"}}` with the bare codes of
 //! [`SeatCode`] (README Names exception), never [`crate::ErrorCode`]. Every DTO that carries a PIN,
 //! a token or a session key redacts it in `Debug`.
 
@@ -12,20 +12,14 @@ use crate::registry::VmProfile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Shortest name (SEAT_API.md §2.1, **[FI]**; the rule is [`crate::registry::name_rule`]).
-pub const NAME_MIN: usize = crate::registry::NAME_MIN;
-/// Longest name: 15, what the game shows.
-pub const NAME_MAX: usize = crate::registry::NAME_MAX;
-/// A PIN is exactly this many ASCII digits.
-pub const PIN_LEN: usize = crate::registry::PIN_LEN;
+/// A lobby PIN is exactly this many ASCII digits.
+pub const PIN_LEN: usize = 6;
 /// A presence lives this long past its last request (ms).
 pub const PRESENCE_TTL_MS: u64 = 90_000;
 /// Live presences per profile; a further sign-in ends the least recently used.
 pub const PRESENCES_PER_PROFILE: usize = 4;
 /// Accepted friends per profile.
 pub const FRIENDS_MAX: usize = 100;
-/// Pending outgoing requests per profile.
-pub const PENDING_OUT_MAX: usize = 50;
 /// The friends long-poll's longest wait (seconds).
 pub const FRIENDS_WAIT_SECS: u64 = 25;
 /// A report's `details`, in characters.
@@ -40,16 +34,14 @@ pub const BODY_MAX_BYTES: usize = 16_384;
 pub const SESSION_HEARTBEAT_MS: u64 = 20_000;
 /// A seated game session not heard this long gives its seat up (ms, §10.4).
 pub const SESSION_TIMEOUT_MS: u64 = 60_000;
-/// Grace past `nextPollMs` (ms; v1.5 kept for the mirror: a create with the PIN always takes the
+/// Grace past `nextPollMs` (ms; v1.5 kept for the mirror: a create by the player always takes the
 /// name's session over, §10.4).
 pub const SESSION_STALE_GRACE_MS: u64 = 5_000;
 /// The `capacity` setting's ceiling (v1.5, §10.3; SERVER.md §5: 1-1000).
 pub const CAPACITY_MAX: u32 = 1_000;
 
-/// `reads` per ip_hash per minute (`status`, `/privacy`, profile look-up).
+/// `reads` per ip_hash per minute (`status`, `/privacy`).
 pub const READS_PER_MIN: u32 = 120;
-/// Successful registrations per ip_hash per hour.
-pub const REGISTER_PER_HOUR: u32 = 5;
 /// Presence sign-ins per ip_hash per minute.
 pub const PRESENCE_PER_MIN: u32 = 30;
 /// Seat session creates per ip_hash per minute.
@@ -58,10 +50,6 @@ pub const JOIN_PER_MIN: u32 = 30;
 pub const POLL_PER_MIN: u32 = 60;
 /// Friends reads per token per minute.
 pub const FRIENDS_GET_PER_MIN: u32 = 120;
-/// Friend requests per profile per hour.
-pub const FRIEND_ADD_PER_HOUR: u32 = 20;
-/// Accepts and deletes per profile per hour.
-pub const FRIEND_ACT_PER_HOUR: u32 = 120;
 /// Reports filed (tries) per profile per day.
 pub const REPORT_FILE_PER_DAY: u32 = 5;
 /// Reports filed (tries) per ip_hash per day.
@@ -70,8 +58,6 @@ pub const REPORT_FILE_IP_PER_DAY: u32 = 10;
 pub const REPORT_WITHDRAW_PER_DAY: u32 = 5;
 /// Report reads per token per minute.
 pub const REPORT_GET_PER_MIN: u32 = 60;
-/// Privacy answers per token per minute.
-pub const PRIVACY_PER_MIN: u32 = 10;
 
 /// `Report.reason` values.
 pub const REPORT_REASONS: [&str; 6] = [
@@ -86,8 +72,6 @@ pub const REPORT_REASONS: [&str; 6] = [
 pub const REPORT_STATUSES: [&str; 2] = ["open", "closed"];
 /// `FriendEntry.state` values, in the list's order.
 pub const FRIEND_STATES: [&str; 3] = ["playing", "online", "offline"];
-/// `FriendAdded.state` values.
-pub const FRIEND_ADDED_STATES: [&str; 2] = ["pending", "accepted"];
 /// `FriendLobbyRef.kind`, `LobbyRoster.kind`, `LobbyEntry.kind`, `LobbySeat.kind` and
 /// `Invite.lobbyKind` values (v1.5, §14).
 pub const LOBBY_KINDS: [&str; 2] = ["open", "private"];
@@ -112,7 +96,7 @@ pub const WHO_CAN_JOIN: [&str; 2] = ["friends", "invited"];
 /// `Invite.kind` values (v1.5, §16.1).
 pub const INVITE_KINDS: [&str; 2] = ["invite", "allowed"];
 /// `RosterPlayer.friendState` values.
-pub const FRIEND_RELATIONS: [&str; 4] = ["none", "friend", "requestSent", "wantsToBeFriend"];
+pub const FRIEND_RELATIONS: [&str; 2] = ["none", "friend"];
 /// Roster reads per token per minute.
 pub const LOBBY_GET_PER_MIN: u32 = 120;
 /// Seats of a lobby at least (v1.5, §14).
@@ -181,38 +165,14 @@ pub enum SeatCode {
     RequestInvalid,
     /// 413: a body over [`BODY_MAX_BYTES`].
     TooLarge,
-    /// 400: the name or `pin` rule (register).
-    NameInvalid,
-    /// 409: the name is taken (register).
-    NameRegistered,
-    /// 403: the name is reserved (register).
-    NameReserved,
-    /// 404: no such profile (sign-in, self delete, seat session).
+    /// 404: the player has no profile here (self delete).
     ProfileNotFound,
-    /// 401: the PIN is wrong.
-    PinWrong,
     /// 403: the name or the ip_hash is banned (**[FI]**).
     Banned,
     /// 429 with `Retry-After`: every bucket and every lock.
     RateLimited,
     /// 401: a missing, unknown, expired or outdated presence token.
     PresenceNotFound,
-    /// 403 with `privacyVersion`: consent to the current policy first.
-    PrivacyRequired,
-    /// 409 with `privacyVersion`: the accepted version is not the current one.
-    PrivacyVersion,
-    /// 400: a friend request to oneself.
-    FriendSelf,
-    /// 404: no such live, named, unbanned profile.
-    FriendUnknown,
-    /// 409: already friends.
-    FriendExists,
-    /// 409: already asked.
-    FriendPending,
-    /// 409: 100 friends or 50 outgoing requests.
-    FriendLimit,
-    /// 404: no pending request from that name.
-    RequestNotFound,
     /// 409: one open report per profile.
     ReportActive,
     /// 404: no such live gamertag to report.
@@ -288,15 +248,12 @@ pub enum SeatCode {
     NotAllowed,
     /// 503 with `Retry-After: 5`: the server is draining (v1.5, SERVER.md §8).
     ShuttingDown,
-    /// 503 with `Retry-After: 5`: the Argon2 permits are busy (**[FI]**).
+    /// 503 with `Retry-After: 5`: the server cannot answer now (**[FI]**).
     ServiceUnavailable,
     /// 401: an identity token this server does not take (§14).
     TokenInvalid,
-    /// 400 (404 on `/identity`): an identity token at a server that keeps its own accounts (§14).
-    IdentityLocal,
-    /// 400: a PIN, a registration or a friend write at a server whose accounts live at an Identity
-    /// Provider (§14).
-    IdentityRemote,
+    /// 421: the identity token is for an address this server does not know as its own (§3.2).
+    AddressUnknown,
     /// 503 with `Retry-After: 5`: the Identity Provider's keys could not be read yet (§14).
     IdentityUnavailable,
     /// 500: a storage failure (no detail).
@@ -305,25 +262,13 @@ pub enum SeatCode {
 
 impl SeatCode {
     /// Every code, in the contract's order.
-    pub const ALL: [SeatCode; 61] = [
+    pub const ALL: [SeatCode; 48] = [
         Self::RequestInvalid,
         Self::TooLarge,
-        Self::NameInvalid,
-        Self::NameRegistered,
-        Self::NameReserved,
         Self::ProfileNotFound,
-        Self::PinWrong,
         Self::Banned,
         Self::RateLimited,
         Self::PresenceNotFound,
-        Self::PrivacyRequired,
-        Self::PrivacyVersion,
-        Self::FriendSelf,
-        Self::FriendUnknown,
-        Self::FriendExists,
-        Self::FriendPending,
-        Self::FriendLimit,
-        Self::RequestNotFound,
         Self::ReportActive,
         Self::ReportUnknown,
         Self::ReportSelf,
@@ -363,8 +308,7 @@ impl SeatCode {
         Self::ShuttingDown,
         Self::ServiceUnavailable,
         Self::TokenInvalid,
-        Self::IdentityLocal,
-        Self::IdentityRemote,
+        Self::AddressUnknown,
         Self::IdentityUnavailable,
         Self::RegistryError,
     ];
@@ -374,22 +318,10 @@ impl SeatCode {
         match self {
             Self::RequestInvalid => "REQUEST_INVALID",
             Self::TooLarge => "TOO_LARGE",
-            Self::NameInvalid => "NAME_INVALID",
-            Self::NameRegistered => "NAME_REGISTERED",
-            Self::NameReserved => "NAME_RESERVED",
             Self::ProfileNotFound => "PROFILE_NOT_FOUND",
-            Self::PinWrong => "PIN_WRONG",
             Self::Banned => "BANNED",
             Self::RateLimited => "RATE_LIMITED",
             Self::PresenceNotFound => "PRESENCE_NOT_FOUND",
-            Self::PrivacyRequired => "PRIVACY_REQUIRED",
-            Self::PrivacyVersion => "PRIVACY_VERSION",
-            Self::FriendSelf => "FRIEND_SELF",
-            Self::FriendUnknown => "FRIEND_UNKNOWN",
-            Self::FriendExists => "FRIEND_EXISTS",
-            Self::FriendPending => "FRIEND_PENDING",
-            Self::FriendLimit => "FRIEND_LIMIT",
-            Self::RequestNotFound => "REQUEST_NOT_FOUND",
             Self::ReportActive => "REPORT_ACTIVE",
             Self::ReportUnknown => "REPORT_UNKNOWN",
             Self::ReportSelf => "REPORT_SELF",
@@ -429,8 +361,7 @@ impl SeatCode {
             Self::ShuttingDown => "SHUTTING_DOWN",
             Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
             Self::TokenInvalid => "TOKEN_INVALID",
-            Self::IdentityLocal => "IDENTITY_LOCAL",
-            Self::IdentityRemote => "IDENTITY_REMOTE",
+            Self::AddressUnknown => "ADDRESS_UNKNOWN",
             Self::IdentityUnavailable => "IDENTITY_UNAVAILABLE",
             Self::RegistryError => "REGISTRY_ERROR",
         }
@@ -441,25 +372,14 @@ impl SeatCode {
         match self {
             Self::RequestInvalid => 422,
             Self::TooLarge => 413,
-            Self::NameInvalid
-            | Self::FriendSelf
-            | Self::ReportSelf
-            | Self::ReportInvalid
-            | Self::GameRequired
-            | Self::GameInvalid
-            | Self::IdentityLocal
-            | Self::IdentityRemote => 400,
-            Self::PinWrong | Self::PresenceNotFound | Self::TokenInvalid => 401,
-            Self::NameReserved
-            | Self::Banned
-            | Self::PrivacyRequired
+            Self::ReportSelf | Self::ReportInvalid | Self::GameRequired | Self::GameInvalid => 400,
+            Self::PresenceNotFound | Self::TokenInvalid => 401,
+            Self::Banned
             | Self::Barred
             | Self::InviteOnly
             | Self::FriendsOnly
             | Self::NotLeader => 403,
             Self::ProfileNotFound
-            | Self::FriendUnknown
-            | Self::RequestNotFound
             | Self::ReportUnknown
             | Self::ReportNotFound
             | Self::SessionNotFound
@@ -468,12 +388,7 @@ impl SeatCode {
             | Self::NotFriend
             | Self::InviteNotFound
             | Self::RequestGone => 404,
-            Self::NameRegistered
-            | Self::PrivacyVersion
-            | Self::FriendExists
-            | Self::FriendPending
-            | Self::FriendLimit
-            | Self::ReportActive
+            Self::ReportActive
             | Self::GameNotServed
             | Self::GameMismatch
             | Self::SessionQueued
@@ -492,6 +407,7 @@ impl SeatCode {
             | Self::InviteExpired
             | Self::RequestElsewhere
             | Self::NotAllowed => 409,
+            Self::AddressUnknown => 421,
             Self::RateLimited => 429,
             Self::RegistryError => 500,
             Self::ServiceUnavailable
@@ -521,99 +437,12 @@ pub struct SeatError {
 pub struct SeatErrorBody {
     /// A [`SeatCode`].
     pub code: String,
-    /// English, shown to the player; never a PIN, hash, token or address.
+    /// English, shown to the player; never a token or address.
     pub message: String,
-    /// `PRIVACY_REQUIRED`, `PRIVACY_VERSION`: the current policy version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub privacy_version: Option<String>,
 }
 
-/// `GET /seat/v1/profiles/{name}` → 200.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileLookup {
-    /// The registered case when `registered`, else the name as asked.
-    pub name: String,
-    /// A live profile holds the name.
-    pub registered: bool,
-    /// The name is reserved.
-    pub reserved: bool,
-}
-
-/// `POST /seat/v1/profiles` body.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RegisterRequest {
-    /// The name (§2.1).
-    pub name: String,
-    /// A restore's PIN (6 digits); absent: the VM mints one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pin: Option<String>,
-}
-
-impl std::fmt::Debug for RegisterRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RegisterRequest")
-            .field("name", &self.name)
-            .field("pin", &self.pin.as_ref().map(|_| "[REDACTED]"))
-            .finish()
-    }
-}
-
-/// `POST /seat/v1/profiles` → 201: the only time the PIN leaves the VM.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegisterAnswer {
-    /// The registered case.
-    pub name: String,
-    /// The PIN (minted, or the restore's).
-    pub pin: String,
-}
-
-impl std::fmt::Debug for RegisterAnswer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RegisterAnswer")
-            .field("name", &self.name)
-            .field("pin", &"[REDACTED]")
-            .finish()
-    }
-}
-
-/// `DELETE /seat/v1/profiles/{name}` body.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PinBody {
-    /// The PIN.
-    pub pin: String,
-}
-
-impl std::fmt::Debug for PinBody {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PinBody { pin: [REDACTED] }")
-    }
-}
-
-/// `POST /seat/v1/presence` and `POST /seat/v1/sessions` body.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PresenceSignIn {
-    /// The name (any case).
-    pub name: String,
-    /// The PIN.
-    pub pin: String,
-}
-
-impl std::fmt::Debug for PresenceSignIn {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PresenceSignIn")
-            .field("name", &self.name)
-            .field("pin", &"[REDACTED]")
-            .finish()
-    }
-}
-
-/// The body of a sign-in, a session, `PUT /seat/v1/sessions/{id}/identity` and a self delete at a
-/// server whose accounts live at an Identity Provider (§14).
+/// The body of a sign-in, a session, `PUT /seat/v1/sessions/{id}/identity` and a self delete: how a
+/// player says who they are (§3).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IdentitySignIn {
@@ -637,12 +466,6 @@ pub struct PresenceAnswer {
     pub name: String,
     /// [`PRESENCE_TTL_MS`].
     pub ttl_ms: u64,
-    /// The stored consent is the current version's.
-    pub privacy_accepted: bool,
-    /// The current policy version.
-    pub privacy_version: String,
-    /// `true`, except where an Identity Provider asks for consent (§14).
-    pub privacy_enforced: bool,
     /// **[FI]** One per game.
     pub profiles: Vec<VmProfile>,
 }
@@ -653,9 +476,6 @@ impl std::fmt::Debug for PresenceAnswer {
             .field("token", &"[REDACTED]")
             .field("name", &self.name)
             .field("ttl_ms", &self.ttl_ms)
-            .field("privacy_accepted", &self.privacy_accepted)
-            .field("privacy_version", &self.privacy_version)
-            .field("privacy_enforced", &self.privacy_enforced)
             .field("profiles", &self.profiles)
             .finish()
     }
@@ -1058,18 +878,6 @@ pub struct InviteAnswer {
     pub invite: Invite,
 }
 
-/// One pending request, either way.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RequestEntry {
-    /// Registered case.
-    pub name: String,
-    /// When it was made (Unix seconds).
-    pub since: u64,
-    /// **[FI]** The other name's ids per game.
-    pub profiles: Vec<VmProfile>,
-}
-
 /// `GET /seat/v1/friends` → 200.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1078,39 +886,6 @@ pub struct FriendLists {
     pub cursor: u64,
     /// Playing, online, offline, then name (case-insensitive).
     pub friends: Vec<FriendEntry>,
-    /// Requests to the caller.
-    pub incoming: Vec<RequestEntry>,
-    /// The caller's requests.
-    pub outgoing: Vec<RequestEntry>,
-}
-
-/// `POST /seat/v1/friends` body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FriendAdd {
-    /// The name to ask (or whose request to accept).
-    pub name: String,
-}
-
-/// `POST /seat/v1/friends` → 200.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FriendAdded {
-    /// Registered case.
-    pub name: String,
-    /// One of [`FRIEND_ADDED_STATES`].
-    pub state: String,
-}
-
-/// `PUT /seat/v1/privacy` body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PrivacyAnswer {
-    /// Accept or withdraw.
-    pub accepted: bool,
-    /// The version accepted (required when `accepted`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
 }
 
 /// One abuse report (§7).
@@ -1166,8 +941,6 @@ pub struct ReportAnswer {
 pub struct SeatPrivacy {
     /// The current policy version.
     pub version: String,
-    /// `true`, except where an Identity Provider asks for consent (§14).
-    pub enforced: bool,
 }
 
 /// `GET /seat/v1/status` → 200 (§8).
@@ -1203,9 +976,8 @@ pub struct SeatStatus {
     /// Ed25519 public key; absent on an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key: Option<String>,
-    /// The Identity Provider whose accounts play here (§14); absent on a server with its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<String>,
+    /// The Identity Provider whose accounts play here (§3).
+    pub identity: String,
 }
 
 /// A game session (§10.2): `POST /seat/v1/sessions` → 201 (with `sessionKey`), `GET` → 200.
@@ -1268,7 +1040,7 @@ impl std::fmt::Debug for GameSession {
     }
 }
 
-/// Whether `pin` is exactly [`PIN_LEN`] ASCII digits (the only rule on an incoming PIN, §3.2).
+/// Whether `pin` is exactly [`PIN_LEN`] ASCII digits (a lobby PIN as typed).
 pub fn pin_format_ok(pin: &str) -> bool {
     pin.len() == PIN_LEN && pin.bytes().all(|b| b.is_ascii_digit())
 }
@@ -1292,18 +1064,13 @@ mod tests {
 
     #[test]
     fn secrets_are_redacted_and_bodies_strict() {
-        let r: RegisterRequest =
-            serde_json::from_value(json!({"name": "Rider", "pin": "482913"})).unwrap();
-        assert!(!format!("{r:?}").contains("482913"));
-        assert!(serde_json::from_value::<RegisterRequest>(json!({"name": "Rider"})).is_ok());
+        let t: IdentitySignIn =
+            serde_json::from_value(json!({"identityToken": "nplnid1.a.b"})).unwrap();
+        assert!(!format!("{t:?}").contains("nplnid1"));
         assert!(
-            serde_json::from_value::<RegisterRequest>(json!({"name": "R", "game": "fh2"})).is_err()
+            serde_json::from_value::<IdentitySignIn>(json!({"name": "R", "pin": "482913"}))
+                .is_err()
         );
-        let p = PresenceSignIn {
-            name: "Rider".into(),
-            pin: "482913".into(),
-        };
-        assert!(!format!("{p:?}").contains("482913"));
         let j: LobbyPinJoin = serde_json::from_value(json!({"pin": "048291"})).unwrap();
         assert_eq!(j.pin.0, "048291");
         assert!(!format!("{j:?}").contains("048291"));

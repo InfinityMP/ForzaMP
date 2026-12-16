@@ -17,7 +17,7 @@
 //! id, schema not newer than this build, the pre-release fingerprint, `quick_check`) in a staging
 //! folder before anything is put in place, and on any failure leaves the folder as it found it.
 //!
-//! Messages and logs name no path; the archive holds PIN hashes and the server's keys.
+//! Messages and logs name no path; the archive holds the server's keys.
 
 use crate::data::Folder;
 use crate::zipfile::{Reader, Writer};
@@ -436,7 +436,6 @@ pub fn restore(archive: &Path, data: &Path) -> Result<Restored, Failure> {
     for need in [
         "registry.sqlite",
         fi_domain::game::GAME_STORE,
-        "keys/pin-pepper.key",
         "keys/ip-hash.key",
     ] {
         if !seen.contains(need) {

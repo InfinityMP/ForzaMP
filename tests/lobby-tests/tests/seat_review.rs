@@ -1,8 +1,6 @@
-//! Regression tests of the OD-253 SEAT review (docs/server/od253/SEAT-REVIEW.md I1-I6, N1-N4):
-//! correct PINs cost no global cap, the `poll` bucket after authentication, the trusted-proxy
-//! client address, an Argon2 refusal that counts nothing, `lobbyEndpoint` from the address the
-//! player used, and the accept loop's caps and deadlines. Synthetic names and documentation
-//! addresses only.
+//! Regression tests of the seat API's review: the `poll` bucket after authentication, the
+//! trusted-proxy client address, `lobbyEndpoint` from the address the player used, and the accept
+//! loop's caps and deadlines. Synthetic names and documentation addresses only.
 
 mod common;
 
@@ -19,7 +17,7 @@ use fi_lobby::serve::{Limits, run};
 use fi_lobby::{App, router};
 use fi_registry::Registry;
 use http_body_util::BodyExt;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,17 +26,6 @@ use tower::ServiceExt;
 
 fn code(v: &Value) -> Option<&str> {
     v["error"]["code"].as_str()
-}
-
-async fn sign_in(t: &T, name: &str, pin: &str, ip: &str) -> (StatusCode, Value) {
-    t.call(
-        Method::POST,
-        "/seat/v1/presence",
-        None,
-        ip,
-        Some(json!({"name": name, "pin": pin})),
-    )
-    .await
 }
 
 /// A request from `peer` with extra headers: status and JSON body.
@@ -79,47 +66,6 @@ fn app_with(settings: Settings) -> App {
     )
 }
 
-// ---- I1: correct PINs never fill the node's Argon2 hour ----------------------------------------
-
-#[tokio::test]
-async fn i1_correct_pins_cost_no_global_verify_and_wrong_ones_do() {
-    let t = T::new();
-    t.register("Rider", 1, "198.51.100.9").await;
-    assert_eq!(
-        t.app.verify_runs(),
-        0,
-        "the registration's sign-in is released"
-    );
-    for i in 0..20u8 {
-        let (s, v) = sign_in(&t, "Rider", PIN, &format!("198.51.100.{}", 20 + i)).await;
-        assert_eq!(s, StatusCode::OK, "{v}");
-    }
-    let (s, _) = t
-        .call(
-            Method::POST,
-            "/seat/v1/sessions",
-            None,
-            "198.51.100.9",
-            Some(json!({"name": "Rider", "pin": PIN})),
-        )
-        .await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(
-        t.app.verify_runs(),
-        0,
-        "valid accounts can never spend the global cap"
-    );
-    let (s, v) = sign_in(&t, "Rider", "111112", "203.0.113.5").await;
-    assert_eq!((s.as_u16(), code(&v)), (401, Some("PIN_WRONG")));
-    let (s, v) = sign_in(&t, "Nobody", "111112", "203.0.113.5").await;
-    assert_eq!((s.as_u16(), code(&v)), (404, Some("PROFILE_NOT_FOUND")));
-    assert_eq!(
-        t.app.verify_runs(),
-        2,
-        "a wrong PIN and an unknown name count"
-    );
-}
-
 // ---- I2: the poll bucket after authentication ---------------------------------------------------
 
 #[tokio::test]
@@ -132,7 +78,7 @@ async fn i2_poll_counts_only_authenticated_sessions_and_ignores_garbage_ids() {
             "/seat/v1/sessions",
             None,
             "198.51.100.1",
-            Some(json!({"name": "Ann", "pin": PIN})),
+            Some(identity("Ann")),
         )
         .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -279,131 +225,37 @@ fn i3_forwarded_reads_the_last_untrusted_hop_only_from_a_trusted_proxy() {
 async fn i3_through_a_forwarding_proxy_each_player_has_its_own_limits() {
     let app = app_with(Settings {
         client_address: ClientAddress::Forwarded,
-        ..Settings::default()
+        ..settings()
     });
-    let register = |name: &'static str, xff: String| {
+    let sign_in = |peer: &'static str, xff: String| {
         let app = app.clone();
         async move {
             send(
                 &app,
                 Method::POST,
-                "/seat/v1/profiles",
-                "127.0.0.1",
+                "/seat/v1/presence",
+                peer,
                 &[("x-forwarded-for", &xff)],
-                Some(json!({ "name": name })),
+                Some(identity("Alpha")),
             )
             .await
             .0
         }
     };
-    for (i, n) in ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]
-        .into_iter()
-        .enumerate()
-    {
-        assert_eq!(
-            register(n, format!("198.51.100.{}", i + 1)).await,
-            StatusCode::CREATED
-        );
+    for i in 0..40 {
+        let xff = format!("198.51.100.{}", i + 1);
+        assert_eq!(sign_in("127.0.0.1", xff).await, StatusCode::OK);
     }
-    // One player behind the proxy, rewriting the left part of the header: still one address.
-    for (i, n) in ["Golf", "Hotel", "India", "Juliet", "Kilo"]
-        .into_iter()
-        .enumerate()
-    {
-        let xff = format!("192.0.2.{}, 203.0.113.50", i + 1);
-        assert_eq!(register(n, xff).await, StatusCode::CREATED);
-    }
-    assert_eq!(
-        register("Lima", "192.0.2.99, 203.0.113.50".into()).await,
-        StatusCode::TOO_MANY_REQUESTS
-    );
-    // A direct peer cannot pick its address with the header.
-    let direct = |name: &'static str, xff: &'static str| {
-        let app = app.clone();
-        async move {
-            send(
-                &app,
-                Method::POST,
-                "/seat/v1/profiles",
-                "203.0.113.77",
-                &[("x-forwarded-for", xff)],
-                Some(json!({ "name": name })),
-            )
-            .await
-            .0
+    // One player behind the proxy, rewriting the left part of the header, and a direct peer that
+    // picks its address with the header: still one address each, 30 sign-ins per minute.
+    for (peer, last) in [("127.0.0.1", ", 203.0.113.50"), ("203.0.113.77", "")] {
+        for i in 0..30 {
+            let xff = format!("192.0.2.{}{last}", i + 1);
+            assert_eq!(sign_in(peer, xff).await, StatusCode::OK);
         }
-    };
-    for (n, x) in [
-        ("Mike", "198.51.100.71"),
-        ("November", "198.51.100.72"),
-        ("Oscar", "198.51.100.73"),
-        ("Papa", "198.51.100.74"),
-        ("Quebec", "198.51.100.75"),
-    ] {
-        assert_eq!(direct(n, x).await, StatusCode::CREATED);
+        let xff = format!("192.0.2.99{last}");
+        assert_eq!(sign_in(peer, xff).await, StatusCode::TOO_MANY_REQUESTS);
     }
-    assert_eq!(
-        direct("Romeo", "198.51.100.76").await,
-        StatusCode::TOO_MANY_REQUESTS
-    );
-}
-
-// ---- I4: an Argon2 refusal counts nothing ------------------------------------------------------
-
-#[tokio::test]
-async fn i4_a_busy_argon2_answers_503_and_never_locks_the_pair() {
-    let dir = std::env::temp_dir().join(format!("fi-lobby-i4-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = dir.join("registry.sqlite");
-    {
-        let t = T::with_registry(Registry::open(&db).unwrap());
-        t.register_only("Rider", "198.51.100.9").await;
-        t.app.shut_argon();
-        for _ in 0..8 {
-            let (s, v) = sign_in(&t, "Rider", "111112", "203.0.113.5").await;
-            assert_eq!(
-                (s.as_u16(), code(&v)),
-                (503, Some("SERVICE_UNAVAILABLE")),
-                "{v}"
-            );
-        }
-        let (s, _) = t
-            .call(
-                Method::DELETE,
-                "/seat/v1/profiles/Rider",
-                None,
-                "203.0.113.5",
-                Some(json!({"pin": PIN})),
-            )
-            .await;
-        assert_eq!(s.as_u16(), 503);
-        assert_eq!(t.app.verify_runs(), 0, "nothing counted");
-    }
-    // The same registry after the node recovers: the address was never locked.
-    let t = T::with_registry(Registry::open(&db).unwrap());
-    let (s, v) = sign_in(&t, "Rider", PIN, "203.0.113.5").await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn i4_verify_abort_takes_the_reserved_wrong_pin_back() {
-    let t = T::new();
-    t.register_only("Rider", "198.51.100.9").await;
-    let mut r = t.app.registry();
-    for _ in 0..4 {
-        let a = r.verify_begin("Rider", "hash-a", None, T0).unwrap();
-        r.verify_abort(&a, "hash-a").unwrap();
-    }
-    // Four aborted attempts left the pair untouched: five real wrong PINs are still needed.
-    for _ in 0..4 {
-        r.verify_wrong("rider", "hash-a", T0).unwrap();
-    }
-    assert!(
-        r.verify_begin("Rider", "hash-a", None, T0).is_ok(),
-        "the fifth attempt is still allowed"
-    );
 }
 
 // ---- I5: lobbyEndpoint is the address the player used ------------------------------------------
@@ -598,7 +450,7 @@ async fn i6_a_slow_body_is_refused_and_a_long_handler_is_not_cut() {
     let addr = listen(T::new().router, limits(300, 300, 4)).await;
     let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
     s.write_all(
-        b"POST /seat/v1/profiles HTTP/1.1\r\nHost: x\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{\"na",
+        b"POST /seat/v1/presence HTTP/1.1\r\nHost: x\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{\"id",
     )
     .await
     .unwrap();

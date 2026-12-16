@@ -74,7 +74,7 @@ async fn a_self_delete_purges_the_players_game_rows_only() {
         Method::DELETE,
         &format!("/seat/v1/profiles/{ME_TAG}"),
         None,
-        json!({"pin": PIN}),
+        common::identity(ME_TAG),
     )
     .await;
     assert_eq!(gone.status, 204, "{:?}", gone.json());

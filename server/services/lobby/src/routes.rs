@@ -31,7 +31,7 @@ use fi_protocol::lobby as lb;
 use fi_protocol::registry::{self as reg, GAMES};
 use fi_protocol::routes::{seat as seat_routes, vm};
 use fi_protocol::seat::SeatCode;
-use fi_registry::{Profile, Registry, VerifyRefusal, pin};
+use fi_registry::{Profile, Registry};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::future::Future;
@@ -40,10 +40,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
-/// The longest wait for an Argon2 permit.
-const ARGON_WAIT: Duration = Duration::from_secs(5);
 /// The service's shared state.
 #[derive(Clone)]
 pub struct App(Arc<Inner>);
@@ -54,14 +51,13 @@ struct Inner {
     keys: Keys,
     settings: Settings,
     clock: Arc<dyn Clock>,
-    argon: Semaphore,
     warned_loopback: AtomicBool,
     on_erase: OnceLock<ErasedHook>,
     /// The live `name` (ADMIN_API.md §4.7: `PATCH settings` changes it in place).
     name: RwLock<String>,
     /// The live privacy policy (ADMIN_API.md §4.6: `PUT`/`DELETE privacy` change it in place).
     privacy: RwLock<Arc<crate::seat::privacy::Policy>>,
-    identity: Option<identity::Identity>,
+    identity: identity::Identity,
 }
 
 /// What runs after a self delete erased a profile, with the profile's XUIDs: the game plane's
@@ -131,17 +127,11 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
 
 impl App {
     /// A new service over `registry`, with a fresh boot id.
-    pub fn new(
-        mut registry: Registry,
-        keys: Keys,
-        settings: Settings,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        registry.set_extra_reserved(settings.extra_reserved.clone());
+    pub fn new(registry: Registry, keys: Keys, settings: Settings, clock: Arc<dyn Clock>) -> Self {
         let epoch = uuid::Uuid::new_v4().to_string();
         let name = RwLock::new(settings.name.clone());
         let privacy = RwLock::new(Arc::new(settings.privacy.clone()));
-        let identity = settings.identity.as_ref().map(identity::Identity::new);
+        let identity = identity::Identity::new(&settings.identity);
         let app = Self(Arc::new(Inner {
             registry: Mutex::new(registry),
             hub: Mutex::new({
@@ -152,7 +142,6 @@ impl App {
             keys,
             settings,
             clock,
-            argon: Semaphore::new(reg::ARGON2_PERMITS),
             warned_loopback: AtomicBool::new(false),
             on_erase: OnceLock::new(),
             name,
@@ -214,7 +203,7 @@ impl App {
             .clone()
     }
 
-    /// The live privacy policy (`GET /privacy`, consent).
+    /// The live privacy policy (`GET /privacy`).
     pub fn privacy(&self) -> Arc<crate::seat::privacy::Policy> {
         self.0
             .privacy
@@ -248,8 +237,8 @@ impl App {
         self.hub().purge_freeroam(now)
     }
 
-    /// Ends every presence and seat session of `key` and its lobby side (the owner's ban, reset
-    /// and reset-pin in tests; a running service otherwise sees them at the name's next request).
+    /// Ends every presence and seat session of `key` and its lobby side (the owner's ban and
+    /// reset in tests; a running service otherwise sees them at the name's next request).
     pub fn end_name(&self, key: &str, banned: bool) {
         let now = self.now();
         let why = if banned {
@@ -277,12 +266,6 @@ impl App {
             .official_upsert(id, vm_id, game, activity, max_players, now);
     }
 
-    /// Argon2 runs in the current hour, as the global verify cap counts them (diagnostics, tests).
-    pub fn verify_runs(&self) -> u32 {
-        let now = self.now();
-        self.hub().buckets.reg_verify_global.count("*", now)
-    }
-
     /// Live presences and open lobbies (diagnostics, tests).
     pub fn counts(&self) -> (usize, usize) {
         let h = self.hub();
@@ -299,57 +282,9 @@ impl App {
         self.hub().cursor()
     }
 
-    /// Refuses every Argon2 run from now on (503, nothing counted), as a node whose permits never
-    /// come free would (diagnostics and tests of SEAT review I4).
-    pub fn shut_argon(&self) {
-        self.0.argon.close();
-    }
-
     /// Keys the `poll` bucket remembers (diagnostics, tests of SEAT review I2).
     pub fn poll_keys(&self) -> usize {
         self.hub().buckets.poll.len()
-    }
-
-    /// An Argon2 permit within [`ARGON_WAIT`], else 503.
-    async fn argon_permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>, SeatError> {
-        tokio::time::timeout(ARGON_WAIT, self.0.argon.acquire())
-            .await
-            .map_err(|_| SeatError::unavailable())?
-            .map_err(|_| SeatError::unavailable())
-    }
-
-    /// Argon2 work off the request thread (the caller holds a permit).
-    async fn hash_work<T: Send + 'static>(
-        f: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, SeatError> {
-        tokio::task::spawn_blocking(f)
-            .await
-            .map_err(|_| SeatError::unavailable())
-    }
-
-    /// A permit, then the work (registration's hash).
-    pub(crate) async fn argon<T: Send + 'static>(
-        &self,
-        f: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, SeatError> {
-        let _permit = self.argon_permit().await?;
-        Self::hash_work(f).await
-    }
-
-    /// Gives back what [`reserve_attempt`] counted for an attempt whose PIN was never checked.
-    fn unreserve(&self, attempt: Option<&fi_registry::Attempt>, ip: &str, at: i64) {
-        {
-            let mut hub = self.hub();
-            let b = &mut hub.buckets;
-            b.reg_verify_global.release("*", at);
-            b.reg_fail_ip.release(ip, at);
-            b.reg_fail_global.release("*", at);
-        }
-        if let Some(a) = attempt
-            && let Err(e) = self.registry().verify_abort(a, ip)
-        {
-            tracing::error!(error = %e, "registry store failed");
-        }
     }
 
     /// The grant ring's public halves, `kid:hex`, current first (CR-S135).
@@ -364,7 +299,7 @@ impl App {
     }
 
     /// The presence behind the bearer token (SEAT_API.md §4.2): live, its profile still there,
-    /// named, unbanned and with the PIN hash the presence was made with; else the presence ends
+    /// unbanned and still the account the presence was made with; else the presence ends
     /// and the answer is 401 `PRESENCE_NOT_FOUND`.
     pub(crate) fn me(&self, headers: &HeaderMap) -> Result<Me, SeatError> {
         let token = bearer(headers).ok_or_else(SeatError::presence)?.to_owned();
@@ -373,24 +308,22 @@ impl App {
             .hub()
             .touch(&token, now)
             .ok_or_else(SeatError::presence)?;
-        let (profile, hash) = {
+        let (profile, credential) = {
             let r = self.registry();
-            (r.profile(&presence.key)?, r.pin_hash(&presence.key)?)
+            (r.profile(&presence.key)?, r.credential(&presence.key)?)
         };
         match profile {
             Some(p) if p.banned => {
                 self.hub().end_name(&presence.key, EndReason::Banned, now);
                 Err(SeatError::presence())
             }
-            Some(p) if !p.needs_name() && hash.as_deref() == Some(presence.pin_hash.as_str()) => {
-                Ok(Me {
-                    token,
-                    presence,
-                    profile: p,
-                })
-            }
+            Some(p) if credential.as_deref() == Some(presence.credential.as_str()) => Ok(Me {
+                token,
+                presence,
+                profile: p,
+            }),
             Some(_) => {
-                // A new PIN (owner reset-pin): only this token was made with the old hash.
+                // The gamertag passed to another account: only this token was the old one's.
                 self.hub().end_presence(&token, now);
                 Err(SeatError::presence())
             }
@@ -399,32 +332,6 @@ impl App {
                 Err(SeatError::presence())
             }
         }
-    }
-
-    /// Whether `profile` accepted the current policy (SEAT_API.md §6.2). An Identity Provider gives
-    /// no token without consent, so its players did.
-    pub(crate) fn accepted(&self, profile: &Profile) -> bool {
-        self.identity().is_some()
-            || profile.privacy_version.as_deref() == Some(self.privacy().version.as_str())
-    }
-
-    /// 403 `PRIVACY_REQUIRED` until `profile` accepted the current policy (§6.3, always on).
-    pub(crate) fn consent(&self, profile: &Profile) -> Result<(), SeatError> {
-        if self.accepted(profile) {
-            return Ok(());
-        }
-        Err(SeatError::new(
-            SeatCode::PrivacyRequired,
-            "accept this server's privacy policy first",
-        )
-        .version(&self.privacy().version))
-    }
-
-    /// [`Self::me`] and consent (friends, reports).
-    pub(crate) fn member(&self, headers: &HeaderMap) -> Result<Me, SeatError> {
-        let me = self.me(headers)?;
-        self.consent(&me.profile)?;
-        Ok(me)
     }
 
     /// A lobby route's caller (SEAT_API.md §10.2): the presence, then `X-Fi-Game` and
@@ -476,122 +383,6 @@ impl App {
         let mut hub = self.hub();
         pick(&mut hub.buckets).map_err(SeatError::rate_limited)
     }
-
-    /// The PIN gate of SEAT_API.md §9.2 for sign-in, seat session and (with `erasure`) self
-    /// delete; answers the profile and its current stored hash.
-    pub(crate) async fn check_pin(
-        &self,
-        name: &str,
-        pin_text: &str,
-        ip: &str,
-        erasure: bool,
-    ) -> Result<(Profile, pin::StoredPin), SeatError> {
-        // The permit first (SEAT review I4): a busy node answers 503 before anything is counted,
-        // so retries against a slow node never lock a pair.
-        let permit = self.argon_permit().await?;
-        let now = self.now();
-        let attempt = reserve_attempt(self, name, ip, erasure, now)?;
-        let peppers = self.0.keys.peppers.clone();
-        let p = pin_text.to_owned();
-        let Some(attempt) = attempt else {
-            // The same Argon2 work as a wrong PIN (pin::verify_unknown), then 404.
-            if let Err(e) = Self::hash_work(move || pin::verify_unknown(&peppers, &p)).await {
-                self.unreserve(None, ip, now);
-                return Err(e);
-            }
-            return Err(SeatError::new(
-                SeatCode::ProfileNotFound,
-                "no profile has this gamertag on this server",
-            ));
-        };
-        let s = attempt.stored.clone();
-        let ok = match Self::hash_work(move || pin::verify(&peppers, &p, &s)).await {
-            Ok(ok) => ok,
-            Err(e) => {
-                self.unreserve(Some(&attempt), ip, now);
-                return Err(e);
-            }
-        };
-        if !ok {
-            return Err(SeatError::new(SeatCode::PinWrong, "wrong PIN"));
-        }
-        let now2 = self.now();
-        {
-            // A correct PIN costs no cap (SEAT review I1): the Argon2 hour counts wrong PINs and
-            // unknown names only, so valid accounts can never lock the node's sign-ins.
-            let mut hub = self.hub();
-            hub.buckets.reg_verify_global.release("*", now);
-            hub.buckets.reg_fail_ip.release(ip, now);
-            hub.buckets.reg_fail_global.release("*", now);
-        }
-        let profile = self.registry().verify_settle_ok(&attempt, ip, now2)?;
-        let mut stored = attempt.stored.clone();
-        if pin::needs_rehash(&self.0.keys.peppers, stored.pepper_id) {
-            let peppers = self.0.keys.peppers.clone();
-            let p = pin_text.to_owned();
-            if let Ok(Ok(fresh)) = Self::hash_work(move || pin::hash(&peppers, &p)).await
-                && self.registry().set_pin_if(&profile.key, &stored, &fresh)?
-            {
-                self.hub().rebind(&profile.key, &stored.phc, &fresh.phc);
-                stored = fresh;
-            }
-        }
-        drop(permit);
-        Ok((profile, stored))
-    }
-}
-
-/// The locked part of [`App::check_pin`]: caps, gate and reservation (no `.await` while locked).
-/// Registry, then hub: the per-IP fail cap, the global verify cap, the gate and the reservation
-/// all happen under the registry's lock, which every other verify waits for (B1 security review
-/// #1, #3). Per-IP first: its refusal counts nothing global. Every lock is 429 (§9.2).
-fn reserve_attempt(
-    app: &App,
-    name: &str,
-    ip: &str,
-    erasure: bool,
-    now: i64,
-) -> Result<Option<fi_registry::Attempt>, SeatError> {
-    let mut registry = app.registry();
-    let global = {
-        let mut hub = app.hub();
-        let b = &mut hub.buckets;
-        if let Some(wait) = b.reg_fail_ip.exceeded(ip, now) {
-            return Err(SeatError::rate_limited(wait));
-        }
-        if let Some(wait) = b.reg_verify_global.exceeded("*", now) {
-            return Err(SeatError::rate_limited(wait));
-        }
-        b.reg_fail_global.exceeded("*", now)
-    };
-    let begun = if erasure {
-        registry.verify_begin_erasure(name, ip, global, now)
-    } else {
-        registry.verify_begin(name, ip, global, now)
-    };
-    let attempt = match begun {
-        Ok(a) => Some(a),
-        // A nameless import is found by no seat route (SEAT_API.md §2.3).
-        Err(VerifyRefusal::Unknown | VerifyRefusal::NameRequired) => None,
-        Err(VerifyRefusal::Banned) => {
-            return Err(SeatError::new(SeatCode::Banned, "banned from this server"));
-        }
-        Err(VerifyRefusal::Locked {
-            retry_after_secs, ..
-        }) => return Err(SeatError::rate_limited(retry_after_secs)),
-        Err(VerifyRefusal::Store(e)) => return Err(e.into()),
-    };
-    // Every attempt that reaches Argon2 (a known name or the equal work of an unknown one) counts
-    // now as a wrong PIN: one global verify and the per-IP and global fail caps, all three
-    // released on a correct PIN (SEAT review I1) or when the hash never ran (I4).
-    {
-        let mut hub = app.hub();
-        let b = &mut hub.buckets;
-        b.reg_verify_global.hit("*", now);
-        b.reg_fail_ip.hit(ip, now);
-        b.reg_fail_global.hit("*", now);
-    }
-    Ok(attempt)
 }
 
 /// The router over `app` (no TLS: the VM's proxy terminates it).
@@ -599,23 +390,13 @@ pub fn router(app: App) -> Router {
     let api = Router::new()
         .route(seat_routes::PING, get(seat::ping))
         .route(seat_routes::PRIVACY, get(seat::privacy_text))
-        .route(seat_routes::PRIVACY_ANSWER, put(seat::privacy_answer))
         .route(seat_routes::STATUS, get(seat::status))
-        .route(seat_routes::PROFILES, post(seat::register))
-        .route(
-            seat_routes::PROFILE,
-            get(seat::lookup).delete(seat::self_delete),
-        )
+        .route(seat_routes::PROFILE, delete(seat::self_delete))
         .route(
             seat_routes::PRESENCE,
             post(seat::sign_in).delete(seat::sign_out),
         )
-        .route(
-            seat_routes::FRIENDS,
-            get(seat::friends).post(seat::friend_add),
-        )
-        .route(seat_routes::FRIEND, delete(seat::friend_remove))
-        .route(seat_routes::FRIEND_ACCEPT, post(seat::friend_accept))
+        .route(seat_routes::FRIENDS, get(seat::friends))
         .route(
             seat_routes::LOBBY,
             get(seat::lobby)
@@ -740,12 +521,17 @@ async fn client_address(State(app): State<App>, mut request: Request, next: Next
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"));
     let hash = fi_registry::ip_hash(&app.0.keys.ip_key, ip);
-    request.extensions_mut().insert(ClientHash(hash));
     request.extensions_mut().insert(RoutingAddress(ip));
     let local = request
         .extensions()
         .get::<crate::serve::LocalAddr>()
         .map(|l| l.0);
+    request.extensions_mut().insert(identity::Visit {
+        hash: hash.clone(),
+        ip,
+        local,
+    });
+    request.extensions_mut().insert(ClientHash(hash));
     request.extensions_mut().insert(Reached {
         default_port: if https { 443 } else { 80 },
         local,
@@ -997,7 +783,6 @@ async fn lobby_create(
     body: Body,
 ) -> Result<Response, ApiError> {
     let c = app.lobby_caller(&headers)?;
-    app.consent(&c.me.profile)?;
     let body: lb::LobbyCreate = read_json(body, reg::BODY_MAX_BYTES).await?;
     check_create(&body, &c.game)?;
     let net = create_net(&app, &body, observed)?;
@@ -1104,7 +889,6 @@ async fn request_by_id(
     body: Body,
 ) -> Result<Response, ApiError> {
     let c = app.lobby_caller(&headers)?;
-    app.consent(&c.me.profile)?;
     read_empty(body).await?;
     let host = app.hub().host_of(&id, &c.game);
     let is_friend = match &host {
@@ -1127,7 +911,6 @@ async fn request_by_code(
     body: Body,
 ) -> Result<Response, ApiError> {
     let c = app.lobby_caller(&headers)?;
-    app.consent(&c.me.profile)?;
     let j: lb::JoinByCode = read_json(body, reg::BODY_MAX_BYTES).await?;
     let now = app.now();
     let lobby = {
@@ -1415,7 +1198,6 @@ async fn official_join(
     body: Body,
 ) -> Result<Response, ApiError> {
     let c = app.lobby_caller(&headers)?;
-    app.consent(&c.me.profile)?;
     read_empty(body).await?;
     let now = app.now();
     app.take(|b| b.lobby_request.take(&c.key, now))?;

@@ -19,7 +19,7 @@ async fn setup() -> (T, String, String) {
     let t = T::new();
     let host = t.player("Hosty", 1).await;
     let guest = t.player("Guesty", 2).await;
-    t.befriend(("Hosty", &host), ("Guesty", &guest)).await;
+    t.befriend("Hosty", "Guesty");
     t.host(&host, LOBBY_A).await;
     (t, host, guest)
 }

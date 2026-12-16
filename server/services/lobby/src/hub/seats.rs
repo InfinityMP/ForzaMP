@@ -11,7 +11,7 @@
 //!   its last seat) instead of `SESSION_QUEUED` (queued since its create).
 //! - **A freed seat** goes to the queue's head at its next poll; it is held for the head
 //!   `QUEUE_POLL_MS` + 5 s, after which the head leaves the queue (idle) and the next is offered.
-//! - **One session per name:** a create with the PIN ends the name's older session (the take-over
+//! - **One session per name:** a create ends the name's older session (the take-over
 //!   of §10.4, "the newest create wins"); its seat, if it had one, passes to the new session.
 //!
 //! Every seat change bumps the friends cursor (`playing`). The session key is never here.
@@ -158,7 +158,7 @@ impl Hub {
         }
     }
 
-    /// `POST /seat/v1/sessions` after the PIN and consent (the key is already stored): ends the
+    /// `POST /seat/v1/sessions` after the sign-in (the key is already stored): ends the
     /// name's older session in memory (`ended`, the ids the registry removed), then seats or
     /// queues the new one.
     pub fn session_create(
@@ -326,11 +326,6 @@ impl Hub {
             }
             None => false,
         }
-    }
-
-    pub(crate) fn rebind_seats(&mut self, _key: &str, _old: &str, _new: &str) {
-        // The PIN hash a session was made with is kept in the registry row (fi-registry v5); a
-        // re-hash under a new pepper is checked there (`App::game_caller`).
     }
 
     /// Whether `key` holds a seated game session.

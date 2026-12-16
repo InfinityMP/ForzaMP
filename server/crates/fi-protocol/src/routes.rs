@@ -398,22 +398,14 @@ pub mod seat {
     pub const PING: &str = "/ping";
     /// *public* `GET`: the privacy policy (Markdown, `ETag`).
     pub const PRIVACY: &str = "/privacy";
-    /// `PUT` `PrivacyAnswer` → 204.
-    pub const PRIVACY_ANSWER: &str = "/seat/v1/privacy";
     /// *public* `GET`: `SeatStatus`.
     pub const STATUS: &str = "/seat/v1/status";
-    /// *public* `POST` `RegisterRequest` → 201 `RegisterAnswer`.
-    pub const PROFILES: &str = "/seat/v1/profiles";
-    /// *public* `GET` `ProfileLookup`; `DELETE` (`PinBody`) → 204: self delete.
+    /// *public* `DELETE` (`IdentitySignIn`) → 204: self delete.
     pub const PROFILE: &str = "/seat/v1/profiles/{name}";
-    /// *public* `POST` `PresenceSignIn` → `PresenceAnswer`; `DELETE` (bearer) → 204.
+    /// *public* `POST` `IdentitySignIn` → `PresenceAnswer`; `DELETE` (bearer) → 204.
     pub const PRESENCE: &str = "/seat/v1/presence";
-    /// `GET ?since=` `FriendLists`; `POST` `FriendAdd` → `FriendAdded`.
+    /// `GET ?since=` `FriendLists`.
     pub const FRIENDS: &str = "/seat/v1/friends";
-    /// `DELETE` → 204: decline, cancel or unfriend.
-    pub const FRIEND: &str = "/seat/v1/friends/{name}";
-    /// `POST` → 204: accept.
-    pub const FRIEND_ACCEPT: &str = "/seat/v1/friends/{name}/accept";
     /// `GET ?since=` `LobbyRoster` (CR-S154); v1.5 `PATCH` `LobbyPatch` → `LobbyAnswer` (the
     /// leader), `DELETE` → 204 (leave).
     pub const LOBBY: &str = "/seat/v1/lobby";
@@ -435,7 +427,7 @@ pub mod seat {
     pub const INVITE_DECLINE: &str = "/seat/v1/invites/{inviteId}/decline";
     /// `GET` / `POST` `ReportFile` → `ReportAnswer`; `DELETE` → 204: withdraw.
     pub const REPORTS: &str = "/seat/v1/reports";
-    /// *public* `POST` `GameSessionCreate` with `X-Fi-Game` → 201 `GameSession` (v1.5, §10).
+    /// *public* `POST` `IdentitySignIn` with `X-Fi-Game` → 201 `GameSession` (v1.5, §10).
     pub const SESSIONS: &str = "/seat/v1/sessions";
     /// `GET` (bearer session key, `X-Fi-Game`) `GameSession`; `DELETE` → 204.
     pub const SESSION: &str = "/seat/v1/sessions/{id}";
@@ -445,14 +437,11 @@ pub mod seat {
     pub const SESSION_IDENTITY: &str = "/seat/v1/sessions/{id}/identity";
 }
 
-/// `/vm/v1`: the VM lobbies, the relay grant keys and R1's handout (LOBBY_API.md, REGISTRY_API.md
-/// §7; OD-253). *public* routes say so; every other route takes the presence bearer of
+/// `/vm/v1`: the VM lobbies and the relay grant keys (LOBBY_API.md; OD-253). *public* routes say so; every other route takes the presence bearer of
 /// [`seat::PRESENCE`] with `X-Fi-Game` and `X-Fi-Device-Key` (SEAT_API.md §10.2).
 pub mod vm {
     /// Prefix of every VM route.
     pub const BASE: &str = "/vm/v1";
-    /// *internal* `POST` (the notebook, `FI-Handout` signed): R1's PIN handout (CR-S114).
-    pub const INTERNAL_HANDOUT: &str = "/vm/v1/internal/handout";
     /// `GET ?after=`: the event long-poll (`EventPage`).
     pub const EVENTS: &str = "/vm/v1/events";
     /// `POST`: host a lobby (`LobbyCreate` → 201 `HostedLobby`).
@@ -673,14 +662,10 @@ mod tests {
     const SEAT: &[&str] = &[
         seat::PING,
         seat::PRIVACY,
-        seat::PRIVACY_ANSWER,
         seat::STATUS,
-        seat::PROFILES,
         seat::PROFILE,
         seat::PRESENCE,
         seat::FRIENDS,
-        seat::FRIEND,
-        seat::FRIEND_ACCEPT,
         seat::LOBBY,
         seat::LOBBY_PIN,
         seat::LOBBIES,
@@ -695,7 +680,6 @@ mod tests {
         seat::SESSION,
     ];
     const VM: &[&str] = &[
-        vm::INTERNAL_HANDOUT,
         vm::EVENTS,
         vm::LOBBIES,
         vm::LOBBY,
@@ -841,8 +825,6 @@ pub mod admin {
     pub const PLAYERS: &str = "/admin/v1/players";
     /// `POST` → 204: end the name's game session and lobby seat.
     pub const PLAYER_KICK: &str = "/admin/v1/players/{gamertag}/kick";
-    /// `POST` → 200 `ResetPinAnswer` (`no-store`).
-    pub const PLAYER_RESET_PIN: &str = "/admin/v1/players/{gamertag}/reset-pin";
     /// `GET` `AdminBans`.
     pub const BANS: &str = "/admin/v1/bans";
     /// `PUT` `BanPut` → 204; `DELETE` → 204.

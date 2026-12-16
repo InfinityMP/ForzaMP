@@ -51,7 +51,7 @@ fn agent_t() -> T {
     let settings = Settings {
         agents: parse_agents(&hosts).unwrap(),
         games: vec!["fh2".into(), "fm5".into(), "fh3".into()],
-        ..Settings::default()
+        ..common::settings()
     };
     let app = App::new(
         Registry::open_in_memory().unwrap(),
@@ -243,7 +243,7 @@ async fn player(t: &T, name: &str, game: &'static str, device: u8) -> P {
         Method::POST,
         "/seat/v1/sessions",
         &[("x-fi-game", game)],
-        Some(json!({"name": name, "pin": common::PIN})),
+        Some(common::identity(name)),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -287,8 +287,7 @@ async fn fh2_in_game_private_create_makes_a_private_lobby() {
     let creator = player(&t, "Creator", "fh2", 1).await;
     let pal = player(&t, "Pal", "fh2", 2).await;
     let other = player(&t, "Other", "fh2", 3).await;
-    t.befriend(("Creator", &creator.token), ("Pal", &pal.token))
-        .await;
+    t.befriend("Creator", "Pal");
     // The creator was in public free roam first (an open seat).
     let (s, v) = creator
         .seat(
@@ -510,8 +509,7 @@ async fn fm5_create_private_match_makes_a_private_race_lobby() {
     open(&t, RACE, "fm5", "race", 16).await;
     let host = player(&t, "Racer", "fm5", 1).await;
     let guest = player(&t, "Rookie", "fm5", 2).await;
-    t.befriend(("Racer", &host.token), ("Rookie", &guest.token))
-        .await;
+    t.befriend("Racer", "Rookie");
     let path = host.session_path(FM5_SCID, SESSION);
     let (s, v) = host
         .game(
@@ -633,8 +631,7 @@ async fn the_creators_delete_ends_its_seat_and_the_session_reference() {
     open(&t, RACE, "fm5", "race", 16).await;
     let host = player(&t, "Racer", "fm5", 1).await;
     let guest = player(&t, "Rookie", "fm5", 2).await;
-    t.befriend(("Racer", &host.token), ("Rookie", &guest.token))
-        .await;
+    t.befriend("Racer", "Rookie");
     let path = host.session_path(FM5_SCID, SESSION);
     let (s, _) = host
         .game(

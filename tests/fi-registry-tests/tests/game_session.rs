@@ -2,26 +2,18 @@
 //! the take-over of a name's older session, the once-a-minute touch, deletes by name and by
 //! profile (cascade), the 24 h sweep, and the read-only schema check of a file. Synthetic names.
 
+mod common;
+
+use common::{T0, sign_in};
 use fi_registry::game_session::{StoredSession, TOUCH_EVERY_MS};
-use fi_registry::pin::{self, StoredPin};
-use fi_registry::secrets::Peppers;
 use fi_registry::{Registry, SCHEMA_VERSION};
-use std::sync::OnceLock;
-
-const T0: i64 = 1_795_000_000_000;
-
-fn stored() -> StoredPin {
-    static S: OnceLock<StoredPin> = OnceLock::new();
-    S.get_or_init(|| pin::hash(&Peppers::single([7; 32]), "482913").unwrap())
-        .clone()
-}
 
 fn session(id: char, name: &str, at: i64) -> StoredSession {
     StoredSession {
         id: id.to_string().repeat(32),
         name_key: name.to_owned(),
         game: "fh2".into(),
-        pin_hash: stored().phc,
+        credential: format!("idp:u-{name}"),
         created_ms: at,
         last_used_ms: at,
     }
@@ -30,9 +22,9 @@ fn session(id: char, name: &str, at: i64) -> StoredSession {
 #[test]
 fn sessions_are_found_by_key_hash_and_the_newest_create_wins() {
     let mut r = Registry::open_in_memory().unwrap();
-    assert_eq!(SCHEMA_VERSION, 6);
-    r.register("Ann", &stored(), "ip-a", T0).unwrap();
-    r.register("Bob", &stored(), "ip-b", T0).unwrap();
+    assert_eq!(SCHEMA_VERSION, 7);
+    sign_in(&mut r, "Ann", "ip-a", T0);
+    sign_in(&mut r, "Bob", "ip-b", T0);
     let ka = [1u8; 32];
     assert!(
         r.session_insert(&session('a', "ann", T0), &ka)
@@ -65,8 +57,8 @@ fn sessions_are_found_by_key_hash_and_the_newest_create_wins() {
 #[test]
 fn touch_delete_cascade_and_sweep() {
     let mut r = Registry::open_in_memory().unwrap();
-    r.register("Ann", &stored(), "ip-a", T0).unwrap();
-    r.register("Bob", &stored(), "ip-b", T0).unwrap();
+    sign_in(&mut r, "Ann", "ip-a", T0);
+    sign_in(&mut r, "Bob", "ip-b", T0);
     r.session_insert(&session('a', "ann", T0), &[1; 32])
         .unwrap();
     r.session_insert(&session('b', "bob", T0), &[2; 32])
@@ -89,7 +81,7 @@ fn touch_delete_cascade_and_sweep() {
     // A reset deletes the profile, and its sessions with it (cascade).
     r.reset("Ann", T0 + 2).unwrap();
     assert_eq!(r.session_count().unwrap(), 0);
-    r.register("Cid", &stored(), "ip-c", T0).unwrap();
+    sign_in(&mut r, "Cid", "ip-c", T0);
     r.session_insert(&session('d', "cid", T0), &[4; 32])
         .unwrap();
     assert_eq!(r.session_delete_name("cid").unwrap(), vec!["d".repeat(32)]);

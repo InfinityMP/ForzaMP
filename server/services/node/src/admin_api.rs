@@ -9,12 +9,12 @@
 //!   `ADMIN_LOCKED` for 15 minutes, right token or not), then 10 wrong tokens per keyed source in
 //!   10 minutes → 429, then the token (401 `ADMIN_TOKEN`, one code for missing, malformed and
 //!   wrong), then 120 requests a minute with the right token → 429. Memory only.
-//! - **Routes (§4, §5):** status, version, players, kick, reset-pin, bans, reports, settings (the
+//! - **Routes (§4, §5):** status, version, players, kick, bans, reports, settings (the
 //!   live keys), privacy, logs (the ring of [`crate::logs`]), backups (create, list, download;
 //!   [`crate::backup`]), restart and stop.
-//! - Every answer is `no-store`. No answer carries an IP address, a PIN hash, a token, a key or a
-//!   path. Every action writes one audit line `{action, target, via: "api"}`: never the token, a
-//!   PIN or the privacy text.
+//! - Every answer is `no-store`. No answer carries an IP address, a token, a key or a
+//!   path. Every action writes one audit line `{action, target, via: "api"}`: never the token
+//!   or the privacy text.
 
 use crate::Node;
 use crate::data::Folder;
@@ -336,7 +336,6 @@ pub fn router(admin: Arc<Admin>) -> Router {
         .route(r::VERSION, get(version))
         .route(r::PLAYERS, get(players))
         .route(r::PLAYER_KICK, post(kick))
-        .route(r::PLAYER_RESET_PIN, post(reset_pin))
         .route(r::BANS, get(bans))
         .route(r::BAN, put(ban_put).delete(ban_delete))
         .route(r::REPORTS, get(reports))
@@ -553,7 +552,7 @@ async fn players(State(admin): State<Arc<Admin>>) -> Answer {
     {
         let reg = lobby.registry();
         for h in held {
-            let Some(p) = reg.profile(&h.key)?.filter(|p| !p.needs_name()) else {
+            let Some(p) = reg.profile(&h.key)? else {
                 continue;
             };
             let rank = adm::PLAYER_STATES
@@ -582,15 +581,15 @@ async fn players(State(admin): State<Arc<Admin>>) -> Answer {
     ))
 }
 
-// ---- kick, reset-pin, bans ------------------------------------------------------------------------
+// ---- kick, bans ------------------------------------------------------------------------
 
-/// The live, named profile `gamertag` (any case), else 404 `PROFILE_NOT_FOUND`.
+/// The player `gamertag` (any case), else 404 `PROFILE_NOT_FOUND`.
 fn named(admin: &Admin, gamertag: &str) -> Result<fi_registry::Profile, Refusal> {
     admin
         .node
         .lobby
         .registry()
-        .named(gamertag)?
+        .profile_by_name(gamertag)?
         .ok_or_else(Refusal::profile)
 }
 
@@ -600,36 +599,6 @@ async fn kick(State(admin): State<Arc<Admin>>, Path(gamertag): Path<String>) -> 
         audit("kick", &p.key);
     }
     Ok(no_content())
-}
-
-async fn reset_pin(State(admin): State<Arc<Admin>>, Path(gamertag): Path<String>) -> Answer {
-    let p = named(&admin, &gamertag)?;
-    if admin.node.lobby.registry().has_account(&p.key)? {
-        return Err(Refusal::rule(
-            "gamertag",
-            "this player signs in at the Identity Provider and has no PIN here",
-        ));
-    }
-    let dir = admin.folder.dir.clone();
-    let made = tokio::task::spawn_blocking(move || {
-        crate::manage::peppers(&dir).and_then(|pp| crate::manage::mint_pin(&pp))
-    })
-    .await
-    .map_err(|_| Refusal::storage())?;
-    let (pin, stored) = made.map_err(|e| {
-        tracing::error!(cause = ?e, "a new PIN could not be made");
-        Refusal::storage()
-    })?;
-    crate::manage::store_pin(&mut admin.node.lobby.registry(), &p.key, &stored)?;
-    admin.node.lobby.admin_end_name(&p.key, false);
-    audit("reset-pin", &p.key);
-    Ok(json(
-        StatusCode::OK,
-        &adm::ResetPinAnswer {
-            gamertag: p.gamertag,
-            pin,
-        },
-    ))
 }
 
 async fn bans(State(admin): State<Arc<Admin>>) -> Answer {

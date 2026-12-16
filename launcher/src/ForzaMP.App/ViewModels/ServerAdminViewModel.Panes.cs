@@ -170,7 +170,7 @@ public sealed partial class ServerAdminViewModel
         Raise(nameof(HasBans));
     }
 
-    /// <summary>A on a player (or a typed name): kick, ban (with the IP hash or not), reset the PIN.</summary>
+    /// <summary>A on a player (or a typed name): kick, ban (with the IP hash or not).</summary>
     private async Task PlayerActionAsync(string name, bool online)
     {
         List<ChoiceOption> options = [];
@@ -180,7 +180,6 @@ public sealed partial class ServerAdminViewModel
         }
         options.Add(new ChoiceOption("ban", S["srvadmin.players.ban"], S["srvadmin.players.ban_caption"]));
         options.Add(new ChoiceOption("ban-ip", S["srvadmin.players.ban_ip"], S["srvadmin.players.ban_ip_caption"]));
-        options.Add(new ChoiceOption("reset-pin", S["srvadmin.players.reset_pin"], S["srvadmin.players.reset_pin_caption"]));
         var picked = await Choice.AskAsync(Shell, name, S["srvadmin.players.what"], options, null).ConfigureAwait(true);
         switch (picked)
         {
@@ -195,9 +194,6 @@ public sealed partial class ServerAdminViewModel
                     Report(await Launcher.ServerAdmin.BanAsync(Id, name, withIp).ConfigureAwait(true), S.Format("srvadmin.players.banned", ("name", name)));
                 }
                 break;
-            case "reset-pin":
-                await ResetPinAsync(name).ConfigureAwait(true);
-                break;
             default:
                 return;
         }
@@ -211,34 +207,6 @@ public sealed partial class ServerAdminViewModel
             Report(await Launcher.ServerAdmin.UnbanAsync(Id, name).ConfigureAwait(true), S.Format("srvadmin.bans.unbanned", ("name", name)));
             await OpenPaneAsync().ConfigureAwait(true);
         }
-    }
-
-    /// <summary>The new PIN is shown once, masked until its eye (or X), as every PIN (DESIGN §13).</summary>
-    private async Task ResetPinAsync(string name)
-    {
-        if (!await Shell.ConfirmAsync(S.Format("srvadmin.pin.title", ("name", name)), S["srvadmin.pin.body"], S["srvadmin.players.reset_pin"], S["common.cancel"]).ConfigureAwait(true))
-        {
-            return;
-        }
-        var result = await Launcher.ServerAdmin.ResetPinAsync(Id, name).ConfigureAwait(true);
-        if (!Report(result, S.Format("srvadmin.pin.done", ("name", name))))
-        {
-            return;
-        }
-        var closed = new TaskCompletionSource();
-        var modal = new PinModal(S, new PinRevealViewModel(name, result.Value!))
-        {
-            Title = S.Format("srvadmin.pin.new_title", ("name", name)),
-            Body = S["srvadmin.pin.new_body"],
-        };
-        modal.Bottom = new ModalAction(S["common.done"], () =>
-        {
-            Shell.CloseModal(modal);
-            closed.TrySetResult();
-        });
-        modal.Dismissed += (_, _) => closed.TrySetResult();
-        Shell.ShowModal(modal);
-        await closed.Task.ConfigureAwait(true);
     }
 
     // ── reports ──
@@ -590,7 +558,7 @@ public sealed partial class ServerAdminViewModel
         }
     }
 
-    /// <summary>The archive holds PIN hashes and the server's keys: over plain http it is asked first.</summary>
+    /// <summary>The archive holds the players' accounts and the server's keys: over plain http it is asked first.</summary>
     private async Task DownloadAsync(string backupId)
     {
         if (View?.Address is { } address && address.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !View.IsLocal

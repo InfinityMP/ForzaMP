@@ -11,7 +11,6 @@ use crate::hub::Who;
 use crate::routes::App;
 use axum::http::HeaderMap;
 use axum::response::Response;
-use fi_registry::FriendState;
 use std::net::IpAddr;
 
 /// The player of one game request: a seated game session's facts (SEAT_API.md §10).
@@ -119,7 +118,7 @@ impl App {
         let hub = self.hub();
         Ok(rows
             .into_iter()
-            .filter(|r| r.state == FriendState::Accepted && !r.other.banned)
+            .filter(|r| !r.other.banned)
             .filter_map(|r| {
                 let g = r.other.game(&caller.game)?;
                 Some(FriendPresence {

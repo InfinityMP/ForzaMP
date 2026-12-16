@@ -1,6 +1,5 @@
 //! A fi-lobby under a fake clock, driven in process (tower), with synthetic keys and names. A
-//! player is registered and signed in over the seat API (SEAT_API.md) and accepts the built-in
-//! policy; lobby calls send its presence bearer and its device key (SEAT_API.md §10.2).
+//! player signs in with a token of the synthetic Identity Provider; lobby calls send its presence bearer and its device key (SEAT_API.md §10.2).
 #![allow(dead_code)]
 
 use axum::Router;
@@ -12,7 +11,8 @@ use fi_lobby::clock::FakeClock;
 use fi_lobby::config::{Keys, Settings};
 use fi_lobby::{App, router};
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
+pub use fi_test_identity::{settings, token};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
 pub const T0: i64 = 1_795_000_000_000;
-pub const PIN: &str = "482913";
 pub const GRANT_SEED: u8 = 0x42;
 
 pub fn b64(bytes: &[u8]) -> String {
@@ -31,7 +30,6 @@ pub fn b64(bytes: &[u8]) -> String {
 
 pub fn keys() -> Keys {
     Keys {
-        peppers: Peppers::single([7; 32]),
         ip_key: IpHashKey::new([9; 32]),
         grant: SigningKeys::parse("G", &format!("g1:{}", b64(&[GRANT_SEED; 32]))).unwrap(),
     }
@@ -51,7 +49,7 @@ impl T {
     }
 
     pub fn with_registry(registry: Registry) -> Self {
-        Self::with(registry, Settings::default())
+        Self::with(registry, settings())
     }
 
     pub fn with(registry: Registry, settings: Settings) -> Self {
@@ -137,21 +135,6 @@ impl T {
             .await
     }
 
-    /// `POST /seat/v1/profiles {name, pin: PIN}` (a restore-form registration, so the PIN is
-    /// known) from `ip`.
-    pub async fn register_only(&self, name: &str, ip: &str) {
-        let (s, v) = self
-            .call(
-                Method::POST,
-                "/seat/v1/profiles",
-                None,
-                ip,
-                Some(json!({"name": name, "pin": PIN})),
-            )
-            .await;
-        assert_eq!(s, StatusCode::CREATED, "{v}");
-    }
-
     /// `POST /seat/v1/presence` from `ip`: the answer.
     pub async fn sign_in(&self, name: &str, ip: &str) -> (StatusCode, Value) {
         self.call(
@@ -159,35 +142,25 @@ impl T {
             "/seat/v1/presence",
             None,
             ip,
-            Some(json!({"name": name, "pin": PIN})),
+            Some(identity(name)),
         )
         .await
     }
 
-    /// Registers `name`, signs in, accepts the policy: the presence answer, plus the fh2
-    /// `xuid` and `profileId` for the lobby suites' convenience.
+    /// Signs `name` in: the presence answer, plus the fh2 `xuid` and `profileId` for the lobby
+    /// suites' convenience.
     pub async fn register(&self, name: &str, device: u8, ip: &str) -> Value {
-        self.register_only(name, ip).await;
         let (s, mut v) = self.sign_in(name, ip).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         let token = v["token"].as_str().unwrap().to_owned();
         self.devices.lock().unwrap().insert(token.clone(), device);
-        let policy = self.policy();
-        let (s, e) = self
-            .put(
-                "/seat/v1/privacy",
-                &token,
-                json!({"accepted": true, "version": policy}),
-            )
-            .await;
-        assert_eq!(s, StatusCode::NO_CONTENT, "{e}");
         let fh2 = v["profiles"][0].clone();
         v["xuid"] = fh2["xuid"].clone();
         v["profileId"] = fh2["profileId"].clone();
         v
     }
 
-    /// Registers a name and returns its token.
+    /// Signs a name in and returns its presence token.
     pub async fn player(&self, name: &str, device: u8) -> String {
         self.register(name, device, &format!("198.51.100.{device}"))
             .await["token"]
@@ -196,16 +169,9 @@ impl T {
             .to_owned()
     }
 
-    pub async fn befriend(&self, a: (&str, &str), b: (&str, &str)) {
-        let (s, _) = self
-            .post("/seat/v1/friends", a.1, json!({"name": b.0}))
-            .await;
-        assert_eq!(s, StatusCode::OK);
-        let (s, v) = self
-            .post("/seat/v1/friends", b.1, json!({"name": a.0}))
-            .await;
-        assert_eq!(s, StatusCode::OK);
-        assert_eq!(v["state"], "accepted");
+    /// Makes `a` and `b` friends at the provider, as the server reads it.
+    pub fn befriend(&self, a: &str, b: &str) {
+        fi_test_identity::befriend(&self.app, a, b);
     }
 
     /// Every event of the token's page from `after` (the epoch of this process).
@@ -242,6 +208,11 @@ impl T {
         self.clock.advance_secs(secs);
         self.app.tick();
     }
+}
+
+/// The body of a sign-in or an erasure by `name`.
+pub fn identity(name: &str) -> Value {
+    json!({"identityToken": token(name)})
 }
 
 pub fn device(n: u8) -> String {

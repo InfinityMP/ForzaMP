@@ -1,23 +1,18 @@
-# fi-registry: the VM registry's store (docs/contracts/REGISTRY_API.md, SEAT_API.md; OD-253):
-# names, peppered Argon2id PIN hashes, one XUID and profile id per (name, game), keyed ip_hashes,
-# (name, ip_hash) locks and the name backoff, bans, retired XUIDs, consent, the friend edges and
-# the abuse reports, in one
-# SQLite file (`registry.sqlite`). Synchronous and clock-free (callers pass `now`); the Argon2 work
-# is split out so the service runs it off the store's lock. Used by fi-lobby only.
+# fi-registry: the server's registry (docs/contracts/SEAT_API.md, REGISTRY_API.md §2): the players
+# whose accounts live at the Identity Provider, one XUID and profile id per (player, game), keyed
+# ip_hashes, bans, retired XUIDs, friendships and abuse reports, in one SQLite file
+# (`registry.sqlite`). Synchronous and clock-free (callers pass `now`). Used by fi-lobby only.
 [package]
 name = "fi-registry"
 version = "0.1.0"
-description = "ForzaMP VM registry: names, peppered PIN hashes, stable XUIDs, ip_hash locks, bans, consent, friendships and reports in SQLite."
+description = "ForzaMP server registry: players, stable XUIDs, bans, friendships and reports in SQLite."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# R1's sealed PIN handout (REGISTRY_API.md §7): RustCrypto's pure-Rust XChaCha20-Poly1305 (NCC Group
-# audit of the chacha20poly1305 crate, 2020); no default features, nonces come from fi_auth.
-chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
-# Argon2id (fi_auth::password), HMAC-SHA-256, the OS random source, constant-time compare.
+# HMAC-SHA-256, the OS random source.
 fi-auth = { path = "../fi-auth" }
 fi-protocol = { path = "../fi-protocol" }
 # The same pin and features as fi-beholder (SERVER_PLAN.md §1: one rusqlite for the server).

@@ -65,7 +65,7 @@ fn announcer(dir: &std::path::Path, beholder: &str) -> Arc<Announcer> {
         beholder: beholder.to_owned(),
         endpoint: "https://play.example.net".into(),
         region: "sa-east".into(),
-        identity: Some("https://id.example.net".into()),
+        identity: "https://id.example.net".into(),
     };
     Arc::new(Announcer::new(&folder, listing).unwrap())
 }

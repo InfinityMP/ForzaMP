@@ -8,7 +8,6 @@
 //! | --- | --- |
 //! | [`paseto`] | PASETO `v4.public` (Ed25519, PAE, footer, implicit assertion), checked with the specification's test vectors |
 //! | [`access`] | Access tokens: claims, 15 minutes, `kid` footer, every key of the ring accepted |
-//! | [`password`] | A `local` instance's passwords: Argon2id, OWASP parameters, PHC strings (OD-122) |
 //! | [`ticket`] | Launch tickets: Ed25519 over `fi-launch-ticket-v1\n` ‖ canonical claims |
 //! | [`pepper`] | Versioned HMAC-SHA256: legacy site keys, rate-limit subjects, idempotency scopes |
 //! | [`keys`] | `FI_TOKEN_SIGNING_KEYS`, `FI_LAUNCH_TICKET_SIGNING_KEYS`, `FI_SITE_KEY_PEPPER` |
@@ -19,7 +18,6 @@ pub mod access;
 pub mod b64;
 pub mod keys;
 pub mod paseto;
-pub mod password;
 pub mod pepper;
 pub mod relay_grant;
 pub mod session;

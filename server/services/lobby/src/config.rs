@@ -5,7 +5,7 @@
 //! value.
 
 use fi_auth::keys::SigningKeys;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -116,14 +116,12 @@ pub struct Settings {
     pub bind: SocketAddr,
     /// The privacy policy.
     pub privacy: crate::seat::privacy::Policy,
-    /// The owner's extra reserved names.
-    pub extra_reserved: Vec<String>,
     /// The Official Lobbies hosts this VM trusts (`FI_LOBBY_AGENTS`).
     pub agents: Vec<crate::routes::agent::AgentHost>,
     /// `FI_LOBBY_RELAYS`: the trusted relays, in preference order (LOBBY_API.md §5).
     pub relays: Vec<crate::relays::Relay>,
-    /// The Identity Provider whose accounts play here; `None`: the server keeps its own.
-    pub identity: Option<crate::routes::identity::IdentitySettings>,
+    /// The Identity Provider whose accounts play here.
+    pub identity: crate::routes::identity::IdentitySettings,
 }
 
 impl Default for Settings {
@@ -140,10 +138,9 @@ impl Default for Settings {
             host_key: None,
             bind: SocketAddr::from(([0, 0, 0, 0], 8140)),
             privacy: crate::seat::privacy::Policy::default(),
-            extra_reserved: Vec::new(),
             agents: Vec::new(),
             relays: Vec::new(),
-            identity: None,
+            identity: crate::routes::identity::IdentitySettings::default(),
         }
     }
 }
@@ -151,8 +148,6 @@ impl Default for Settings {
 /// The service's secrets.
 #[derive(Clone)]
 pub struct Keys {
-    /// The PIN pepper ring.
-    pub peppers: Peppers,
     /// The ip_hash key.
     pub ip_key: IpHashKey,
     /// The relay grant ring.
@@ -322,8 +317,8 @@ pub fn write_secret(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// A key file made on the first start when it is absent: 32 OS-random bytes as standard base64,
-/// prefixed by `kid:` when given. `fresh` (no registry yet) guards the PIN pepper and the ip_hash
-/// key: a missing one next to an existing registry is an error, never a silent new key. Answers
+/// prefixed by `kid:` when given. `fresh` (no registry yet) guards the ip_hash key: a
+/// missing one next to an existing registry is an error, never a silent new key. Answers
 /// whether it was made.
 pub fn ensure_key(
     name: &str,

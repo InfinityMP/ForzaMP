@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-or-later; see LICENSE.
 namespace ForzaMP.Core;
 
-/// <summary>Who a player of the lobby is to the player (<c>friendState</c> of <c>GET /seat/v1/lobby</c>).</summary>
+/// <summary>Who a player of the lobby is to the player: the server says who is a friend, the Infinity friends list who asked.</summary>
 public enum LobbyFriendState
 {
     /// <summary>Nobody yet ("none"): "Add friend" is offered.</summary>
@@ -10,10 +10,10 @@ public enum LobbyFriendState
     /// <summary>A friend ("friend").</summary>
     Friend,
 
-    /// <summary>The player asked them to be friends; no answer yet ("requestSent").</summary>
+    /// <summary>The player asked them to be friends; no answer yet.</summary>
     RequestSent,
 
-    /// <summary>They asked the player ("wantsToBeFriend"): "Accept request" is offered.</summary>
+    /// <summary>They asked the player: "Accept request" is offered.</summary>
     WantsToBeFriend,
 }
 
@@ -30,7 +30,7 @@ public enum LobbyKind
 /// <summary>A player of the lobby the player is in (<see cref="LobbyView.Players"/>).</summary>
 /// <param name="Gamertag">Their gamertag (the server's).</param>
 /// <param name="IsYou">The player themself (the server's).</param>
-/// <param name="FriendState">Who they are to the player (the server's).</param>
+/// <param name="FriendState">Who they are to the player.</param>
 public sealed record LobbyPlayer(string Gamertag, bool IsYou, LobbyFriendState FriendState)
 {
     /// <summary>

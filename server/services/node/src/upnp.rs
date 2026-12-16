@@ -163,6 +163,18 @@ impl Upnp {
         status_of(self.port, &lock(&self.report))
     }
 
+    /// Where the router lets players in over TCP, while it does.
+    pub fn external(&self) -> Option<SocketAddr> {
+        let r = lock(&self.report);
+        let open = r
+            .entries
+            .iter()
+            .any(|e| e.proto == Proto::Tcp && e.state == State::Mapped);
+        r.external
+            .filter(|_| open)
+            .map(|ip| SocketAddr::new(ip, self.port))
+    }
+
     /// The first attempt has ended: no mapping is `pending`, and a live mapping has its
     /// external address (or lost it to `no_external_address`).
     pub fn settled(&self) -> bool {

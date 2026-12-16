@@ -3,21 +3,13 @@
 //! simulated by opening a registry file, registering synthetic names and deleting their `fh3` rows
 //! with rusqlite (the schema is unchanged by this CR, so that is exactly an old file).
 
+mod common;
+
+use common::{T0, sign_in};
 use fi_protocol::registry::GAMES;
 use fi_registry::Registry;
-use fi_registry::pin::{self, StoredPin};
-use fi_registry::secrets::Peppers;
 use rusqlite::Connection;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-
-const T0: i64 = 1_795_000_000_000;
-
-fn stored() -> StoredPin {
-    static S: OnceLock<StoredPin> = OnceLock::new();
-    S.get_or_init(|| pin::hash(&Peppers::single([7; 32]), "482913").unwrap())
-        .clone()
-}
 
 type Row = (String, String, i64, String);
 
@@ -53,7 +45,7 @@ fn old_file(tag: &str) -> PathBuf {
     {
         let mut r = Registry::open(&path).unwrap();
         for n in ["Cedric", "Alma", "Bruno"] {
-            r.register(n, &stored(), "ip-a", T0).unwrap();
+            sign_in(&mut r, n, "ip-a", T0);
         }
     }
     let c = Connection::open(&path).unwrap();
@@ -152,13 +144,13 @@ fn schema_version_is_unchanged_by_the_backfill() {
 #[test]
 fn a_new_registration_gets_all_three_games_in_one_go() {
     let mut r = Registry::open_in_memory().unwrap();
-    let p = r.register("Dora", &stored(), "ip-a", T0).unwrap();
+    let p = sign_in(&mut r, "Dora", "ip-a", T0);
     assert_eq!(p.ids.len(), 3);
     let games: Vec<&str> = p.ids.iter().map(|i| i.game.as_str()).collect();
     assert_eq!(games, ["fh2", "fm5", "fh3"]);
     let xuids: std::collections::HashSet<_> = p.ids.iter().map(|i| i.xuid).collect();
     assert_eq!(xuids.len(), 3);
-    let q = r.register("Edu", &stored(), "ip-a", T0).unwrap();
+    let q = sign_in(&mut r, "Edu", "ip-a", T0);
     assert!(q.ids.iter().all(|i| i.xuid > p.ids[2].xuid));
 }
 

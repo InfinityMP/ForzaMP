@@ -8,7 +8,6 @@
 
 mod common;
 
-use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{Value as Json, json};
 
@@ -34,31 +33,11 @@ fn xuids_of(list: &Json, key: &str) -> Vec<u64> {
         .collect()
 }
 
-/// `a` and `b` become friends through the seat API (a request each way), one second after the
+/// `a` and `b` become friends, one second after the
 /// previous friendship on the seat service's clock.
-async fn befriend(run: &Run, a: &Client, b: &Client) {
+fn befriend(run: &Run, a: &Client, b: &Client) {
     run.clock.advance_ms(1_000);
-    for (from, to) in [(a, b), (b, a)] {
-        let t = seat(
-            &run.router,
-            Method::POST,
-            "/seat/v1/presence",
-            None,
-            json!({"name": from.tag, "pin": PIN}),
-        )
-        .await;
-        assert_eq!(t.status, StatusCode::OK, "{:?}", t.json());
-        let token = t.json()["token"].as_str().unwrap().to_owned();
-        let r = seat(
-            &run.router,
-            Method::POST,
-            "/seat/v1/friends",
-            Some(&token),
-            json!({"name": to.tag}),
-        )
-        .await;
-        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
-    }
+    fi_test_identity::befriend(&run.node.lobby, &a.tag, &b.tag);
 }
 
 fn ban(run: &Run, name: &str) {
@@ -91,7 +70,7 @@ async fn compare_stats_are_dropped_and_answer_empty() {
         &json!({"transactionId": 2, "bucketedCompareStats": [{"Id": 12, "distanceDriven": 700}]}),
     )
     .await;
-    befriend(&run, &me, &a).await;
+    befriend(&run, &me, &a);
     assert_eq!(
         results(&me, USER, RELATED, &json!({"numDesiredUsers": 10})).await,
         json!({"compareStats": []})
@@ -139,29 +118,10 @@ async fn xbox_live_lists_the_friends_in_friendship_order() {
             .json(),
         json!([])
     );
-    befriend(&run, &me, &first).await;
-    befriend(&run, &me, &later).await;
-    befriend(&run, &me, &banned).await;
+    befriend(&run, &me, &first);
+    befriend(&run, &me, &later);
+    befriend(&run, &me, &banned);
     ban(&run, "Banned");
-    // A request the other side never accepted is no friendship.
-    let t = seat(
-        &run.router,
-        Method::POST,
-        "/seat/v1/presence",
-        None,
-        json!({"name": ME_TAG, "pin": PIN}),
-    )
-    .await;
-    let token = t.json()["token"].as_str().unwrap().to_owned();
-    let r = seat(
-        &run.router,
-        Method::POST,
-        "/seat/v1/friends",
-        Some(&token),
-        json!({"name": asked.tag}),
-    )
-    .await;
-    assert_eq!(r.json()["state"], "pending");
     // People: each friend with the seven settings, real gamertags and an absolute picture.
     let v = live(&me, "profile.xboxlive.com", &people_path, None)
         .await

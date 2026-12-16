@@ -1,6 +1,6 @@
 //! Refusals. The `/vm/v1` lobby routes answer the contract's flat envelope `{code, message,
-//! details?}` ([`ApiError`]); the seat routes (SEAT_API.md §1) answer `{"error": {code, message,
-//! privacyVersion?}}` with a bare code ([`SeatError`]), and so does the presence refusal of a lobby
+//! details?}` ([`ApiError`]); the seat routes (SEAT_API.md §1) answer `{"error": {code, message}}`
+//! with a bare code ([`SeatError`]), and so does the presence refusal of a lobby
 //! route (§10.2). Both carry `Retry-After` when the refusal has one and the [`Refusal`] extension
 //! for the access log (the code and a field name; never a value).
 
@@ -18,10 +18,8 @@ pub struct SeatError {
     pub code: SeatCode,
     /// The status when it differs from the code's (400 `REQUEST_INVALID` for a rule).
     pub status: Option<u16>,
-    /// The English message (never a PIN, hash, token or address).
+    /// The English message (never a token or a client's address).
     pub message: String,
-    /// `PRIVACY_REQUIRED`, `PRIVACY_VERSION`: the current version.
-    pub privacy_version: Option<String>,
     /// `Retry-After` (seconds).
     pub retry_after: Option<u64>,
 }
@@ -33,7 +31,6 @@ impl SeatError {
             code,
             status: None,
             message: message.into(),
-            privacy_version: None,
             retry_after: None,
         }
     }
@@ -86,12 +83,6 @@ impl SeatError {
     pub fn presence() -> Self {
         Self::new(SeatCode::PresenceNotFound, "sign in again")
     }
-
-    /// With `privacyVersion`.
-    pub fn version(mut self, v: &str) -> Self {
-        self.privacy_version = Some(v.to_owned());
-        self
-    }
 }
 
 impl IntoResponse for SeatError {
@@ -102,7 +93,6 @@ impl IntoResponse for SeatError {
             error: SeatErrorBody {
                 code: self.code.code().to_owned(),
                 message: self.message,
-                privacy_version: self.privacy_version,
             },
         };
         let mut response = (status, axum::Json(body)).into_response();

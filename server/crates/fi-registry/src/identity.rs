@@ -1,18 +1,14 @@
-//! Profiles whose account lives at an Identity Provider: a row per account (issuer, uid), found
-//! again by it and never by its gamertag alone, which can pass to somebody else. Such a row has no
-//! PIN: its credential is the account id, so what was signed in with it ends with the account.
+//! The accounts live at an Identity Provider: one row per account (issuer, uid), found again by it
+//! and never by its gamertag alone, which can pass to somebody else. What presences and sessions are
+//! bound to is the account id, so whatever was signed in with it ends with the account.
 
 use crate::name_key;
-use crate::pin::StoredPin;
-use crate::store::{Profile, RegisterError, Registry, StoreError};
+use crate::store::{Profile, Registry, SignInError, StoreError};
 use rusqlite::{OptionalExtension, params};
 
-/// What the `pin_hash` of an account's row holds. It is no hash: no PIN ever matches it.
-fn credential(uid: &str) -> StoredPin {
-    StoredPin {
-        phc: format!("idp:{uid}"),
-        pepper_id: 0,
-    }
+/// What the presences and sessions of the account `uid` are bound to.
+fn credential(uid: &str) -> String {
+    format!("idp:{uid}")
 }
 
 /// A player signed in with an account.
@@ -21,15 +17,14 @@ pub struct AccountSignIn {
     /// Their profile here.
     pub profile: Profile,
     /// What presences and sessions are bound to.
-    pub stored: StoredPin,
+    pub credential: String,
     /// Rows erased because the gamertag belongs to this account now: their game data goes too.
     pub erased: Vec<Profile>,
 }
 
 impl Registry {
     /// The profile of the account (`issuer`, `uid`) with the gamertag `name`, made now if it has
-    /// none. The gamertag is the provider's and taken as it is: this server's name rule and reserved
-    /// names are for its own registrations. Refuses who is banned here.
+    /// none. The gamertag is the provider's and taken as it is. Refuses who is banned here.
     pub fn account_sign_in(
         &mut self,
         issuer: &str,
@@ -37,27 +32,27 @@ impl Registry {
         name: &str,
         ip_hash: &str,
         now: i64,
-    ) -> Result<AccountSignIn, RegisterError> {
+    ) -> Result<AccountSignIn, SignInError> {
         if self.ip_banned(ip_hash)? {
-            return Err(RegisterError::Banned);
+            return Err(SignInError::Banned);
         }
         let key = name_key(name);
-        let stored = credential(uid);
+        let credential = credential(uid);
         if self.account_key(issuer, uid)?.as_deref() == Some(key.as_str()) {
-            let profile = self
+            let mut profile = self
                 .profile(&key)?
                 .ok_or(StoreError(rusqlite::Error::QueryReturnedNoRows))?;
             if profile.banned {
-                return Err(RegisterError::Banned);
+                return Err(SignInError::Banned);
             }
             self.conn.execute(
-                "UPDATE profile SET pin_hash = ?2, pepper_id = ?3, ip_hash = ?4, last_seen_ms = ?5
-                 WHERE name_key = ?1",
-                params![key, stored.phc, i64::from(stored.pepper_id), ip_hash, now],
+                "UPDATE profile SET gamertag = ?2, ip_hash = ?3, last_seen_ms = ?4 WHERE name_key = ?1",
+                params![key, name, ip_hash, now],
             )?;
+            name.clone_into(&mut profile.gamertag);
             return Ok(AccountSignIn {
                 profile,
-                stored,
+                credential,
                 erased: Vec::new(),
             });
         }
@@ -66,35 +61,22 @@ impl Registry {
         for old in stale.into_iter().flatten() {
             if let Some(row) = self.profile(&old)? {
                 if row.banned && old != key {
-                    return Err(RegisterError::Banned);
+                    return Err(SignInError::Banned);
                 }
                 erased.extend(self.erase(row, None, now)?);
             }
         }
-        let profile = self.insert_profile(name, &stored, ip_hash, now)?;
-        self.conn.execute(
-            "UPDATE profile SET issuer = ?2, uid = ?3 WHERE name_key = ?1",
-            params![key, issuer, uid],
-        )?;
+        let profile = self.insert_profile(name, (issuer, uid), &credential, ip_hash, now)?;
         Ok(AccountSignIn {
             profile,
-            stored,
+            credential,
             erased,
         })
     }
 
     /// Whether a session or presence made with `credential_of_row` is the account `uid`'s.
     pub fn is_account(credential_of_row: &str, uid: &str) -> bool {
-        credential(uid).phc == credential_of_row
-    }
-
-    /// Whether the name's account lives at an Identity Provider, so it has no PIN here.
-    pub fn has_account(&self, key: &str) -> Result<bool, StoreError> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM profile WHERE name_key = ?1 AND uid IS NOT NULL)",
-            [key],
-            |r| r.get(0),
-        )?)
+        credential(uid) == credential_of_row
     }
 
     /// The key of the account's profile here.
@@ -139,7 +121,11 @@ impl Registry {
             )?;
         }
         for other in wanted.difference(&current) {
-            Self::insert_edge(&tx, key, other, now)?;
+            let (lo, hi) = Self::ordered(key, other);
+            tx.execute(
+                "INSERT INTO friend_edge (lo, hi, since_ms) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+                params![lo, hi, now],
+            )?;
         }
         tx.commit()?;
         Ok(true)

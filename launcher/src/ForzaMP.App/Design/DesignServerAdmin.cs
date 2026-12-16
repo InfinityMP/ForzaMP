@@ -225,12 +225,6 @@ public sealed class DesignServerAdmin : IServerAdmin
         return AdminResult<bool>.Success(true);
     }
 
-    public async Task<AdminResult<string>> ResetPinAsync(string id, string gamertag)
-    {
-        await Pause().ConfigureAwait(false);
-        return AdminResult<string>.Success("730148");
-    }
-
     public async Task<AdminResult<IReadOnlyList<AdminReport>>> ReportsAsync(string id, string state)
     {
         await Pause().ConfigureAwait(false);

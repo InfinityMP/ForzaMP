@@ -11,7 +11,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use common::*;
 use fi_auth::keys::SigningKeys;
 use fi_lobby::clock::FakeClock;
@@ -19,7 +19,7 @@ use fi_lobby::config::{Keys, Settings};
 use fi_node::Node;
 use fi_node::game::GamePlane;
 use fi_registry::Registry;
-use fi_registry::secrets::{IpHashKey, Peppers};
+use fi_registry::secrets::IpHashKey;
 use fi_xtsw::{Envelope, Schema, decode_results, encode_params, parse_envelope};
 use rusqlite::Connection;
 use serde_json::{Value as Json, json};
@@ -36,7 +36,6 @@ fn keys() -> Keys {
     use base64::Engine;
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     Keys {
-        peppers: Peppers::single([7; 32]),
         ip_key: IpHashKey::new([9; 32]),
         grant: SigningKeys::parse("G", &format!("g1:{}", b64(&[0x42; 32]))).unwrap(),
     }
@@ -278,7 +277,7 @@ fn server() -> Srv {
     let clock = Arc::new(FakeClock::new(now_ms()));
     let settings = Settings {
         games: vec!["fh2".into(), "fh3".into()],
-        ..Settings::default()
+        ..common::settings()
     };
     let lobby = fi_lobby::App::new(Registry::open_in_memory().unwrap(), keys(), settings, clock);
     let gamedata: BTreeMap<String, PathBuf> = [
@@ -296,34 +295,7 @@ fn server() -> Srv {
 }
 
 async fn registered(router: &axum::Router, name: &str) {
-    let a = seat(
-        router,
-        Method::POST,
-        "/seat/v1/profiles",
-        None,
-        json!({"name": name, "pin": PIN}),
-    )
-    .await;
-    assert!(a.status.is_success(), "{:?}", a.json());
-    let a = seat(
-        router,
-        Method::POST,
-        "/seat/v1/presence",
-        None,
-        json!({"name": name, "pin": PIN}),
-    )
-    .await;
-    let token = a.json()["token"].as_str().unwrap().to_owned();
-    let version = Settings::default().privacy.version.clone();
-    let p = seat(
-        router,
-        Method::PUT,
-        "/seat/v1/privacy",
-        Some(&token),
-        json!({"accepted": true, "version": version}),
-    )
-    .await;
-    assert_eq!(p.status, StatusCode::NO_CONTENT, "{:?}", p.json());
+    common::presence_of(router, name).await;
 }
 
 /// A seated `name`'s game session of `game`: its key and XUID.
@@ -333,7 +305,7 @@ async fn seated(router: &axum::Router, name: &str, game: &str) -> (String, u64) 
         .uri("/seat/v1/sessions")
         .header("content-type", "application/json")
         .header("x-fi-game", game)
-        .body(Body::from(json!({"name": name, "pin": PIN}).to_string()))
+        .body(Body::from(common::identity(name).to_string()))
         .unwrap();
     let a = send(router, req).await;
     assert_eq!(a.status, StatusCode::CREATED, "{:?}", a.json());

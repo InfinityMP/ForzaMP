@@ -33,7 +33,7 @@ fn agent_key() -> SigningKey {
 
 /// A service with one trusted agent (Official Lobbies with an engine endpoint).
 fn agent_t() -> T {
-    agent_t_with(Settings::default())
+    agent_t_with(common::settings())
 }
 
 fn agent_t_with(settings: Settings) -> T {
@@ -318,7 +318,7 @@ async fn the_roster_follows_the_newest_grant_after_a_reservation_expiry() {
 }
 
 /// §1: the roster is game-scoped (400 `GAME_REQUIRED`, 400 `GAME_INVALID`, 409
-/// `GAME_NOT_SERVED`), and needs the presence (401) and consent.
+/// `GAME_NOT_SERVED`), and needs the presence (401).
 #[tokio::test]
 async fn the_roster_needs_the_game_header() {
     let t = agent_t();
@@ -409,7 +409,7 @@ async fn seated(t: &T, name: &str, device: u8) -> P {
             "/seat/v1/sessions",
             None,
             &ip,
-            Some(json!({"name": name, "pin": common::PIN})),
+            Some(common::identity(name)),
         )
         .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -464,7 +464,7 @@ fn code(v: &Value) -> &str {
 async fn open_lobbies_are_listed_and_joined() {
     let t = agent_t_with(Settings {
         games: vec!["fh2".into(), "fm5".into()],
-        ..Settings::default()
+        ..common::settings()
     });
     open_sized(&t, CARMEET, "carmeet", 8).await;
     open_sized(&t, OFFICIAL, "freeroam", 2).await;
@@ -603,10 +603,8 @@ async fn private_lobby_ask_accept_kick_and_leader_change() {
     let pal = seated(&t, "Pal", 2).await;
     let other = seated(&t, "Other", 3).await;
     let late = seated(&t, "Late", 4).await;
-    t.befriend(("Leader", &lead.token), ("Pal", &pal.token))
-        .await;
-    t.befriend(("Leader", &lead.token), ("Late", &late.token))
-        .await;
+    t.befriend("Leader", "Pal");
+    t.befriend("Leader", "Late");
     // A create needs a seated game session.
     let lone = t.player("Lone", 9).await;
     let (s, v) = t.post("/seat/v1/lobbies", &lone, json!({})).await;
@@ -841,10 +839,8 @@ async fn invites_into_a_private_lobby() {
     let pal = seated(&t, "Pal", 2).await;
     let stranger = seated(&t, "Stranger", 3).await;
     let gone = seated(&t, "Gone", 4).await;
-    t.befriend(("Leader", &lead.token), ("Pal", &pal.token))
-        .await;
-    t.befriend(("Leader", &lead.token), ("Gone", &gone.token))
-        .await;
+    t.befriend("Leader", "Pal");
+    t.befriend("Leader", "Gone");
     // No seat yet: NO_LOBBY.
     let (s, v) = t
         .post("/seat/v1/invites", &lead.token, json!({"name": "Pal"}))
@@ -953,10 +949,8 @@ async fn invites_into_a_private_lobby() {
     assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "IN_LOBBY"));
     let extra = seated(&t, "Extra", 5).await;
     let more = seated(&t, "More", 6).await;
-    t.befriend(("Leader", &lead.token), ("Extra", &extra.token))
-        .await;
-    t.befriend(("Leader", &lead.token), ("More", &more.token))
-        .await;
+    t.befriend("Leader", "Extra");
+    t.befriend("Leader", "More");
     let (s, v) = t
         .post("/seat/v1/invites", &lead.token, json!({"name": "Extra"}))
         .await;
@@ -1055,7 +1049,7 @@ async fn ask_and_invite_limits() {
     for i in 0..9u8 {
         let name = format!("Pal{i}");
         let p = seated(&t, &name, 10 + i).await;
-        t.befriend(("Leader", &lead.token), (&name, &p.token)).await;
+        t.befriend("Leader", &name);
         pals.push(p);
     }
     let (_, made) = t.post("/seat/v1/lobbies", &lead.token, json!({})).await;
@@ -1248,10 +1242,10 @@ async fn friends_show_what_each_friend_is_doing() {
     open_sized(&t, ROAD, "roadtrip", 8).await;
     let ann = seated(&t, "Ann", 1).await;
     let bob = seated(&t, "Bob", 2).await;
-    let cid = t.player("Cid", 3).await;
+    t.player("Cid", 3).await;
     let eve = seated(&t, "Eve", 4).await;
-    t.befriend(("Ann", &ann.token), ("Bob", &bob.token)).await;
-    t.befriend(("Ann", &ann.token), ("Cid", &cid)).await;
+    t.befriend("Ann", "Bob");
+    t.befriend("Ann", "Cid");
 
     // Seated, nothing reported: the game and when Bob started playing, no mode.
     let (row, c0) = friend_row(&t, &ann.token, "Bob").await;

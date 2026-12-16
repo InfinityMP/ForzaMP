@@ -151,22 +151,16 @@ pub fn lock(folder: &Folder) -> Result<File, String> {
 
 /// The keys the seat service and the engine need, made on the first start (SERVER.md §3).
 pub struct Made {
-    /// The pepper and ip_hash keys were made now (a fresh registry).
+    /// The ip_hash key was made now (a fresh registry).
     pub fresh: bool,
     /// The management token was made now (print it once).
     pub token: Option<String>,
 }
 
-/// Makes the missing keys and the token; a missing pepper or ip_hash key next to an existing
+/// Makes the missing keys and the token; a missing ip_hash key next to an existing
 /// registry is an error (exit 4). Also creates `registry.sqlite` 0600 before SQLite opens it.
 pub fn ensure_keys(folder: &Folder) -> Result<Made, ConfigError> {
     let fresh = !folder.registry().exists();
-    ensure_key(
-        "keys/pin-pepper.key",
-        &folder.key("pin-pepper.key"),
-        None,
-        fresh,
-    )?;
     ensure_key("keys/ip-hash.key", &folder.key("ip-hash.key"), None, fresh)?;
     ensure_key(
         "keys/grant-signing.key",

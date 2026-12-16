@@ -12,6 +12,8 @@ publish.workspace = true
 [dependencies]
 # Signs the tokens of the synthetic Identity Provider (the pin of fi-identity).
 identity-token = { git = "https://github.com/InfinityMP/NobodyPlaysLonelyNow", rev = "35fb413fd04986fa2a3c170a686f140f8727a082" }
+# Signs the players in.
+fi-test-identity = { path = "../fi-test-identity" }
 fi-lobby = { path = "../../server/services/lobby" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "tracing"] }
 base64 = { version = "=0.22.1" }

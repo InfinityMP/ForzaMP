@@ -129,29 +129,9 @@ fn stored(run: &Run, c: &Client) -> Option<(Vec<u8>, bool, i64)> {
         .unwrap()
 }
 
-/// `a` and `b` become friends through the seat API (a request each way).
-async fn befriend(run: &Run, a: &Client, b: &Client) {
-    for (from, to) in [(a, b), (b, a)] {
-        let t = seat(
-            &run.router,
-            Method::POST,
-            "/seat/v1/presence",
-            None,
-            json!({"name": from.tag, "pin": PIN}),
-        )
-        .await;
-        assert_eq!(t.status, StatusCode::OK, "{:?}", t.json());
-        let token = t.json()["token"].as_str().unwrap().to_owned();
-        let r = seat(
-            &run.router,
-            Method::POST,
-            "/seat/v1/friends",
-            Some(&token),
-            json!({"name": to.tag}),
-        )
-        .await;
-        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
-    }
+/// `a` and `b` become friends.
+fn befriend(run: &Run, a: &Client, b: &Client) {
+    fi_test_identity::befriend(&run.node.lobby, &a.tag, &b.tag);
 }
 
 #[tokio::test]
@@ -582,8 +562,8 @@ async fn drivatars_bring_friends_first_with_is_friend() {
     let list = infos(&race(&me, race_all.clone()).await);
     assert!(list.iter().all(|i| i["IsFriend"] == false));
     assert!(flag(&list, friend.xuid).is_some() && flag(&list, stranger.xuid).is_some());
-    befriend(&run, &me, &friend).await;
-    befriend(&run, &me, &banned).await;
+    befriend(&run, &me, &friend);
+    befriend(&run, &me, &banned);
     run.node
         .lobby
         .registry()
@@ -633,7 +613,7 @@ async fn a_deleted_players_drivatar_is_gone_for_everyone() {
         Method::DELETE,
         "/seat/v1/profiles/Gone",
         None,
-        json!({"pin": PIN}),
+        common::identity("Gone"),
     )
     .await;
     assert_eq!(d.status, StatusCode::NO_CONTENT, "{:?}", d.json());
@@ -660,7 +640,7 @@ async fn replies_equal_productions_bytes() {
         1,
     )
     .await;
-    befriend(&run, &me, &friend).await;
+    befriend(&run, &me, &friend);
     let ours = rpc_raw(&me, DRIVATAR, CACHE, &json!({"numberOfDrivatars": 200})).await;
     // The owners' XP as `wristbandLevel`, as production serves it.
     let levels: Vec<(i64, i64)> = [2_500, 5_000, 9_000]
