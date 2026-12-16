@@ -855,6 +855,7 @@ dependencies = [
 name = "fi-test-identity"
 version = "0.0.0"
 dependencies = [
+ "fi-identity",
  "fi-lobby",
  "identity-token",
 ]

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-or-later; see LICENSE.
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using ForzaMP.Core.Identity;
 using ForzaMP.Core.Net;
 using Xunit;
@@ -270,6 +271,63 @@ public sealed class DiscordSignInTests
         var run = new Run(new Script(("/discord/oauth/begin", HttpStatusCode.OK, Begin),
             ("/discord/oauth/poll", HttpStatusCode.NotFound, "{\"error\":{\"code\":\"SIGN_IN_NOT_FOUND\",\"message\":\"gone\"}}")));
         Assert.Equal(Strings.SignInExpired, (await Assert.ThrowsAsync<ApiException>(() => run.GoAsync())).Message);
+    }
+
+    private static readonly Invite Sent = new("inv-1", "Ann", InviteActivity.PrivateLobby, "lobby-1", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+
+    private static string Invitation(string from, string data, long at = 1_000_000) =>
+        $"{{\"from\":\"{from}\",\"data\":\"{Convert.ToHexStringLower(Encoding.UTF8.GetBytes(data))}\",\"at\":{at}}}";
+
+    [Fact]
+    public async Task An_invitation_reaches_the_friend_as_it_was_sent()
+    {
+        var script = new Script(("/invites", HttpStatusCode.OK, "{\"sent\":[\"Bob\"]}"), ("/invites", HttpStatusCode.OK, "{\"sent\":[]}"));
+        var api = new IdentityApi(new HttpClient(script), "https://id.example", "test");
+        Assert.True(await api.InviteAsync("t", "forzamp", "bob", Sent, "https://play.example", "fh2", CancellationToken.None));
+        Assert.False(await api.InviteAsync("t", "forzamp", "bob", Sent, "https://play.example", "fh2", CancellationToken.None)); // no friend there
+        using var body = JsonDocument.Parse(script.Sent[0]);
+        Assert.Equal("forzamp", body.RootElement.GetProperty("game").GetString());
+        Assert.Equal("bob", body.RootElement.GetProperty("to")[0].GetString());
+        var data = body.RootElement.GetProperty("data").GetString()!;
+        Assert.True(data.Length <= 1024); // the Identity Provider's limit
+
+        var list = $"{{\"invites\":[{{\"from\":\"Ann\",\"data\":\"{data}\",\"at\":1000000}}]}}";
+        api = new IdentityApi(new HttpClient(new Script(("/invites?game=forzamp", HttpStatusCode.OK, list))), "https://id.example", "test");
+        var got = Assert.Single(await api.InvitesAsync("t", "forzamp", CancellationToken.None));
+        Assert.Equal(("inv-1", "Ann", "fh2", "https://play.example", InviteActivity.PrivateLobby), (got.Id, got.From, got.Game, got.Server, got.Activity));
+        Assert.Equal(300, got.SecondsLeft);
+    }
+
+    [Fact]
+    public void An_invitations_time_is_the_identity_providers()
+    {
+        using var v = JsonDocument.Parse(Invitation("Ann", "{\"server\":\"https://play.example\",\"game\":\"fh2\",\"inviteId\":\"a\"}"));
+        Assert.Equal(60, IdentityApi.ParseInvitation(v.RootElement, DateTimeOffset.FromUnixTimeSeconds(1240))!.SecondsLeft);
+        Assert.False(IdentityApi.ParseInvitation(v.RootElement, DateTimeOffset.FromUnixTimeSeconds(9999))!.Prompts);
+    }
+
+    [Theory]
+    [InlineData("Ann", "not json")]
+    [InlineData("Ann", "[]")]
+    [InlineData("Ann", "{\"server\":\"https://play.example\",\"game\":\"fh2\"}")]
+    [InlineData("Ann", "{\"server\":\"https://play.example\",\"game\":\"f h\",\"inviteId\":\"a\"}")]
+    [InlineData("Ann", "{\"server\":\"a b\",\"game\":\"fh2\",\"inviteId\":\"a\"}")]
+    [InlineData("Ann", "{\"server\":7,\"game\":\"fh2\",\"inviteId\":\"a/../b\"}")]
+    [InlineData("a name with spaces", "{\"server\":\"https://play.example\",\"game\":\"fh2\",\"inviteId\":\"a\"}")]
+    public void An_invitation_that_does_not_read_is_left_out(string from, string data)
+    {
+        using var v = JsonDocument.Parse(Invitation(from, data));
+        Assert.Null(IdentityApi.ParseInvitation(v.RootElement, null));
+    }
+
+    [Fact]
+    public void An_invite_that_came_both_ways_is_one_row_and_the_server_s_wins()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var invite = Sent with { ExpiresAt = now.AddSeconds(60), Until = now.AddSeconds(60) };
+        var both = InvitesView.Empty with { Incoming = [invite], Carried = [invite with { Server = "https://play.example" }] };
+        Assert.Equal((invite, true), Assert.Single(both.Pinned(now)));
+        Assert.False(Assert.Single((both with { Incoming = [] }).Pinned(now)).Acceptable);
     }
 
     [Fact]

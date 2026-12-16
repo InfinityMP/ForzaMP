@@ -58,7 +58,10 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
 
     public string Base { get; } = AccountStore.Origin(provider) ?? Official;
 
-    private async Task<JsonElement?> CallAsync(HttpMethod method, string path, object? json, string? bearer, CancellationToken cancel, TimeSpan? timeout = null)
+    private async Task<JsonElement?> CallAsync(HttpMethod method, string path, object? json, string? bearer, CancellationToken cancel, TimeSpan? timeout = null) =>
+        (await AnswerAsync(method, path, json, bearer, cancel, timeout).ConfigureAwait(false)).Body;
+
+    private async Task<(JsonElement? Body, DateTimeOffset? At)> AnswerAsync(HttpMethod method, string path, object? json, string? bearer, CancellationToken cancel, TimeSpan? timeout = null)
     {
         using var req = new HttpRequestMessage(method, Base + Prefix + path);
         req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
@@ -73,7 +76,7 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
         var (status, body, headers) = await SeatApi.ExchangeAsync(http, req, timeout ?? Timeout, cancel).ConfigureAwait(false);
         if ((int)status is >= 200 and < 300)
         {
-            return body;
+            return (body, headers.Date);
         }
         throw Failure(status, body, headers);
     }
@@ -262,4 +265,61 @@ internal sealed class IdentityApi(HttpClient http, string provider, string userA
     /// <summary>Reject, cancel or unfriend.</summary>
     public Task FriendRemoveAsync(string token, string name, CancellationToken cancel) =>
         CallAsync(HttpMethod.Delete, $"/friends/{Uri.EscapeDataString(name)}", null, token, cancel);
+
+    // ---- invitations ------------------------------------------------------------------------
+
+    /// <summary>How long the Identity Provider keeps an invitation.</summary>
+    internal static readonly TimeSpan InvitationLife = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Tells the friend <paramref name="to"/>, wherever they are on the network, of an invite into a lobby of <paramref name="server"/>.
+    /// It lets nobody in: the server seats only the player it was made for. False when they are not a friend there.
+    /// </summary>
+    public async Task<bool> InviteAsync(string token, string network, string to, Invite invite, string server, string game, CancellationToken cancel)
+    {
+        var isPrivate = invite.Activity == InviteActivity.PrivateLobby;
+        var data = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            server,
+            game,
+            inviteId = invite.Id,
+            lobbyKind = isPrivate ? "private" : "open",
+            activity = isPrivate ? "" : invite.Activity.ToString().ToLowerInvariant(),
+        });
+        var v = await CallAsync(HttpMethod.Post, "/invites", new { to = new[] { to }, data = Convert.ToHexStringLower(data), game = network }, token, cancel).ConfigureAwait(false);
+        return Items(v.At("sent")).Any(n => string.Equals(((JsonElement?)n).Str(), to, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The invitations waiting for the player; each is given only once. What does not read as one of ours is left out.</summary>
+    public async Task<IReadOnlyList<Invite>> InvitesAsync(string token, string network, CancellationToken cancel)
+    {
+        var (v, at) = await AnswerAsync(HttpMethod.Get, $"/invites?game={network}", null, token, cancel).ConfigureAwait(false);
+        return [.. Items(v.At("invites")).Select(i => ParseInvitation(i, at)).OfType<Invite>()];
+    }
+
+    private static JsonElement[] Items(JsonElement? list) => list is { ValueKind: JsonValueKind.Array } l ? [.. l.EnumerateArray()] : [];
+
+    /// <param name="now">The Identity Provider's clock, as <c>at</c> is: this computer's may be wrong.</param>
+    internal static Invite? ParseInvitation(JsonElement i, DateTimeOffset? now)
+    {
+        JsonElement? data;
+        try
+        {
+            data = Json.Parse(Convert.FromHexString(((JsonElement?)i).At("data").Str() ?? ""));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        if (((JsonElement?)i).At("from").Str() is not { } from || !InfinityAccount.ValidName(from)
+            || data.At("inviteId").Str() is not { } id || !Invite.ValidId(id)
+            || data.At("game").Str() is not { Length: > 0 and <= 16 } game || !game.All(char.IsAsciiLetterOrDigit)
+            || AccountStore.Origin(data.At("server").Str() ?? "") is not { Length: <= 200 } server)
+        {
+            return null;
+        }
+        var sent = DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(((JsonElement?)i).At("at").Long() ?? 0, 0, 253_402_300_799_999));
+        var answered = now is { } n && n > sent ? n : sent;
+        return new Invite(id, from, SeatApi.ParseActivity(data), null, sent + InvitationLife, answered) { Game = game, Server = server };
+    }
 }

@@ -38,6 +38,7 @@ public sealed partial class Launcher
         (_reportLoaded, _openReport, _reportNote, _reportBusy) = (null, null, null, false);
         _reportAskedFor = null;
         _friendWatch = new FriendWatch();
+        _invites = _invites with { Carried = [] };
     }
 
     /// <summary>

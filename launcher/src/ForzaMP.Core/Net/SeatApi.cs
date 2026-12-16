@@ -812,13 +812,9 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             ? new JoinRequest(id, from, Time(r.At("expiresAt"))) { GeneratedAt = Time(r.At("generatedAt")) }
             : null;
 
-    internal static Invite? ParseInvite(JsonElement? i)
-    {
-        if (i.At("inviteId").Str() is not { Length: > 0 } id || i.At("from").Str() is not { } from)
-        {
-            return null;
-        }
-        var activity = Kind(i.At("lobbyKind")) == LobbyKind.Private ? InviteActivity.PrivateLobby : i.At("activity").Str() switch
+    /// <summary>What an invite's lobby does, by its <c>lobbyKind</c> and <c>activity</c>.</summary>
+    internal static InviteActivity ParseActivity(JsonElement? i) =>
+        Kind(i.At("lobbyKind")) == LobbyKind.Private ? InviteActivity.PrivateLobby : i.At("activity").Str() switch
         {
             "freeroam" => InviteActivity.FreeRoam,
             "carmeet" => InviteActivity.CarMeet,
@@ -826,10 +822,18 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
             "race" => InviteActivity.Race,
             _ => InviteActivity.PrivateLobby,
         };
-        return new Invite(id, from, activity, i.At("lobbyId").Str(), Time(i.At("expiresAt")), Time(i.At("generatedAt")))
+
+    internal static Invite? ParseInvite(JsonElement? i)
+    {
+        if (i.At("inviteId").Str() is not { Length: > 0 } id || i.At("from").Str() is not { } from)
+        {
+            return null;
+        }
+        return new Invite(id, from, ParseActivity(i), i.At("lobbyId").Str(), Time(i.At("expiresAt")), Time(i.At("generatedAt")))
         {
             To = i.At("to").Str() ?? "",
             Allowed = i.At("kind").Str() == "allowed",
+            Away = i.At("away").Bool() == true,
         };
     }
 
@@ -867,7 +871,7 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
         return ParseSeat(v.At("seat")) ?? throw ApiException.Transient(Strings.BadAnswerWhy("not a lobby seat"));
     }
 
-    /// <summary><c>POST /seat/v1/invites/{id}/decline</c> (idempotent).</summary>
+    /// <summary><c>POST /seat/v1/invites/{id}/decline</c> (idempotent): the invitee declines, or the sender takes it back.</summary>
     public Task DeclineInviteAsync(string token, string inviteId, CancellationToken cancel) =>
         FriendlyAsync(HttpMethod.Post, $"/seat/v1/invites/{Uri.EscapeDataString(inviteId)}/decline", null, token, Timeout, cancel, scoped: true);
 

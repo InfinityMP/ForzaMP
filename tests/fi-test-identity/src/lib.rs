@@ -81,7 +81,7 @@ pub fn settings() -> Settings {
     }
 }
 
-/// Adds `b` to what the provider says are `a`'s friends.
+/// Adds `b`, who may never have played here, to what the provider says are `a`'s friends.
 pub fn befriend(app: &App, a: &str, b: &str) {
     let key = a.to_ascii_lowercase();
     let (credential, friends) = {
@@ -89,12 +89,20 @@ pub fn befriend(app: &App, a: &str, b: &str) {
         let friends = r.friends(&key).unwrap();
         (r.credential(&key).unwrap().unwrap(), friends)
     };
-    let mut uids: Vec<String> = friends.iter().map(|f| uid(&f.other.gamertag)).collect();
-    uids.push(uid(b));
-    app.friends_read(&key, &credential, &uids);
-    assert!(
-        app.registry()
-            .are_friends(&key, &b.to_ascii_lowercase())
-            .unwrap()
+    let friends = friends
+        .iter()
+        .map(|f| f.other.gamertag.as_str())
+        .chain([b])
+        .map(|name| fi_identity::Friend {
+            name: name.to_owned(),
+            uid: uid(name),
+        })
+        .collect();
+    app.friends_read(&key, &credential, friends);
+    let b = b.to_ascii_lowercase();
+    let r = app.registry();
+    assert_eq!(
+        r.are_friends(&key, &b).unwrap(),
+        r.profile(&b).unwrap().is_some()
     );
 }

@@ -38,7 +38,6 @@ fn refusal(code: SeatCode) -> SeatError {
         SeatCode::NotLeader => "only the private lobby's leader can do that",
         SeatCode::NoLobby => "join a lobby first",
         SeatCode::NotFriend => "you can invite only your friends",
-        SeatCode::FriendOffline => "that friend is offline",
         SeatCode::PendingLimit => "you have too many pending invites",
         SeatCode::InviteNotFound => "that invite expired",
         SeatCode::InviteExpired => "that invite expired",
@@ -350,6 +349,41 @@ pub(super) async fn inbox(
     Ok(no_store(StatusCode::OK, &inbox))
 }
 
+/// The friend of `key` who has the profile `to_key` here (key, gamertag); `Err` when nobody has it.
+fn friend_here(
+    app: &App,
+    key: &str,
+    to_key: &str,
+) -> Result<Result<Option<(String, String)>, ()>, SeatError> {
+    let r = app.registry();
+    Ok(match r.profile(to_key)? {
+        None => Err(()),
+        Some(p) if !p.banned && to_key != key && r.are_friends(key, to_key)? => {
+            Ok(Some((p.key, p.gamertag)))
+        }
+        Some(_) => Ok(None),
+    })
+}
+
+/// The friend of `key` named `to_key` (key, gamertag). One who never played here is known by name
+/// alone, from the Identity Provider; a profile here is a friend by its account, never by its name,
+/// which may have been another's.
+async fn invitee(
+    app: &App,
+    key: &str,
+    to_key: &str,
+) -> Result<Option<(String, String)>, SeatError> {
+    if let Ok(Some(friend)) = friend_here(app, key, to_key)? {
+        return Ok(Some(friend));
+    }
+    // Friends since a moment ago, or no longer.
+    app.friends_again(key).await;
+    Ok(friend_here(app, key, to_key)?.unwrap_or_else(|()| {
+        let name = app.identity().friend_named(key, to_key)?;
+        Some((to_key.to_owned(), name))
+    }))
+}
+
 /// `POST /seat/v1/invites {name}` (§16.2): 201 a new invite, 200 the same pending one.
 pub(super) async fn send(
     State(app): State<App>,
@@ -362,18 +396,11 @@ pub(super) async fn send(
     let now = app.now();
     app.take_seat(|bk| bk.invite_send.take(&key, now))?;
     let to_key = name_key(&b.name);
-    let (to, friend) = {
-        let r = app.registry();
-        let to = r
-            .profile(&to_key)?
-            .filter(|p| !p.banned)
-            .map(|p| (p.key.clone(), p.gamertag.clone()));
-        let friend = to.is_some() && to_key != key && r.are_friends(&key, &to_key)?;
-        (to, friend)
-    };
+    let to = invitee(&app, &key, &to_key).await?;
+    let in_game = seated(&app, &to_key, &game);
     let sent = app
         .hub()
-        .send_invite(&who, &game, to, friend, now)
+        .send_invite(&who, &game, to, in_game, now)
         .map_err(refusal)?;
     Ok(match sent {
         Invited::Created(invite) => no_store(StatusCode::CREATED, &st::InviteAnswer { invite }),

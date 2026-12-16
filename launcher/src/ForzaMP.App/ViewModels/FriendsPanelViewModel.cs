@@ -569,7 +569,7 @@ public sealed class FriendsPanelViewModel : LayerViewModel
                 {
                     var acceptable = overlay && incoming && InviteRules.Acceptable(invite, seated, game);
                     var note = (acceptable ? S["friends.invite.note_here"] : S.Format("friends.invite.note", ("game", GameLabels.Name(invite.Game, Launcher.Games))))
-                        + " · " + Notices.ActivityText(invite.Activity);
+                        + " · " + Notices.InviteDetail(invite.Activity, invite.OtherServer(Launcher.Settings.Server));
                     wanted.Add(("invite:" + invite.Id, () => new InviteRow(invite, AcceptInvite), row => ((InviteRow)row).Update(note, acceptable)));
                 }
             }

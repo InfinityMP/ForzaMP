@@ -120,6 +120,9 @@ pub const LOBBY_PIN_GLOBAL_MISSES: u32 = 1_000;
 pub const LOBBY_PIN_WINDOW_SECS: i64 = 600;
 /// An invite's life (v1.5, §16.2).
 pub const INVITE_TTL_SECS: u64 = 120;
+/// The life of an invite to a friend who is not in the game yet: time to start it. As long as the
+/// Identity Provider keeps an invitation.
+pub const INVITE_WAITING_TTL_SECS: u64 = 300;
 /// An `allowed` invite's life after the leader allowed an ask (v1.5, §16.4).
 pub const ALLOWED_TTL_SECS: u64 = 60;
 /// An ask to join's life (v1.5, §15.3).
@@ -232,8 +235,6 @@ pub enum SeatCode {
     NoLobby,
     /// 404: an invite to a name that is not the caller's accepted friend (v1.5, §16.2).
     NotFriend,
-    /// 409: an invite to a friend without a live presence (v1.5, §16.2).
-    FriendOffline,
     /// 409: the caller has [`INVITES_PENDING_MAX`] pending invites (v1.5, §16.2).
     PendingLimit,
     /// 404: no such pending invite to the caller (v1.5, §16.3).
@@ -262,7 +263,7 @@ pub enum SeatCode {
 
 impl SeatCode {
     /// Every code, in the contract's order.
-    pub const ALL: [SeatCode; 48] = [
+    pub const ALL: [SeatCode; 47] = [
         Self::RequestInvalid,
         Self::TooLarge,
         Self::ProfileNotFound,
@@ -298,7 +299,6 @@ impl SeatCode {
         Self::NotLeader,
         Self::NoLobby,
         Self::NotFriend,
-        Self::FriendOffline,
         Self::PendingLimit,
         Self::InviteNotFound,
         Self::InviteExpired,
@@ -351,7 +351,6 @@ impl SeatCode {
             Self::NotLeader => "NOT_LEADER",
             Self::NoLobby => "NO_LOBBY",
             Self::NotFriend => "NOT_FRIEND",
-            Self::FriendOffline => "FRIEND_OFFLINE",
             Self::PendingLimit => "PENDING_LIMIT",
             Self::InviteNotFound => "INVITE_NOT_FOUND",
             Self::InviteExpired => "INVITE_EXPIRED",
@@ -402,7 +401,6 @@ impl SeatCode {
             | Self::RequestOpen
             | Self::RequestLimit
             | Self::NoLobby
-            | Self::FriendOffline
             | Self::PendingLimit
             | Self::InviteExpired
             | Self::RequestElsewhere
@@ -893,6 +891,10 @@ pub struct Invite {
     pub expires_at: i64,
     /// Unix seconds, the server's clock.
     pub generated_at: i64,
+    /// Only in the answer to its sender: the invitee is not on this server, so the sender's
+    /// launcher tells them through the Identity Provider. Omitted when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 /// `GET /seat/v1/invites[?since=]` → 200 (v1.5, §16.1).

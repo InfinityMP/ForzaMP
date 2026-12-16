@@ -36,6 +36,7 @@ public sealed partial class Launcher
             before.Sending)
         {
             Elsewhere = [.. before.Elsewhere.Where(i => !string.Equals(i.Game, game, StringComparison.OrdinalIgnoreCase))], // the played game's are Incoming now
+            Carried = before.Carried,
         };
     }
 
@@ -60,7 +61,7 @@ public sealed partial class Launcher
                     if (cursor is not null || _invites.Incoming.Count + _invites.Sent.Count + _invites.Requests.Count > 0)
                     {
                         cursor = null;
-                        SetInvites(v => InvitesView.Empty with { Elsewhere = v.Elsewhere }); // the other games' invites are the other loop's
+                        SetInvites(v => InvitesView.Empty with { Elsewhere = v.Elsewhere, Carried = v.Carried }); // the other loops' own
                     }
                     await Task.Delay(LobbyCheck, life).ConfigureAwait(false);
                     continue;
@@ -68,7 +69,7 @@ public sealed partial class Launcher
                 if (cursor is { } old && old.Who != who)
                 {
                     cursor = null;
-                    SetInvites(v => InvitesView.Empty with { Elsewhere = v.Elsewhere }); // the other games' invites are the other loop's
+                    SetInvites(v => InvitesView.Empty with { Elsewhere = v.Elsewhere, Carried = v.Carried }); // the other loops' own
                 }
                 try
                 {
@@ -145,6 +146,7 @@ public sealed partial class Launcher
                     continue;
                 }
                 next = _clock.GetTimestamp() + (long)(ElsewhereEvery.TotalSeconds * _clock.TimestampFrequency);
+                await ReadInvitationsAsync(me, life).ConfigureAwait(false);
                 var played = SeatedApi()?.Game;
                 var games = Games.Select(g => g.GameKey).OfType<string>().Concat(KnownGames)
                     .Where(g => g.Length > 0 && !string.Equals(g, played, StringComparison.OrdinalIgnoreCase)
@@ -192,7 +194,7 @@ public sealed partial class Launcher
                     Elsewhere = [.. v.Elsewhere.Where(x => !asked.Contains(x.Game, StringComparer.OrdinalIgnoreCase))
                         .Concat(found).Where(x => !string.Equals(x.Game, playedNow, StringComparison.OrdinalIgnoreCase) && x.Prompts)],
                 });
-                foreach (var invite in _invites.Elsewhere.Where(x => told.Add(x.Id)))
+                foreach (var invite in _invites.Elsewhere.Where(x => told.Add(x.Id) && _invites.Carried.All(c => c.Id != x.Id)))
                 {
                     Note($"invite: {invite.From} invites to {invite.Game} (another game, or no seat): said, not acceptable here");
                     Toast(Notices.InviteElsewhere(invite.From, GameLabels.Name(invite.Game, Games), invite.Activity));
@@ -205,14 +207,88 @@ public sealed partial class Launcher
         }
     }
 
+    /// <summary>
+    /// The invitations waiting at the Identity Provider (<see cref="InvitesView.Carried"/>), read every <see cref="ElsewhereEvery"/>:
+    /// its friends long-poll does not answer for them. Each new one is said once. A failure waits for the next round.
+    /// </summary>
+    private async Task ReadInvitationsAsync(Player who, CancellationToken cancel)
+    {
+        IReadOnlyList<Invite> came;
+        string? token = null;
+        try
+        {
+            token = await _network.GetAsync(who with { Server = "" }, cancel).ConfigureAwait(false);
+            came = await _identity.InvitesAsync(token, NetworkGame, cancel).ConfigureAwait(false);
+        }
+        catch (ApiException e)
+        {
+            if (e.Kind == ApiError.SignedOut && token is not null)
+            {
+                _network.Forget(token);
+            }
+            return;
+        }
+        var now = _clock.GetUtcNow();
+        if (came.Count == 0 || Consenting() is not { } me || me.Name != who.Name)
+        {
+            return;
+        }
+        foreach (var invite in came.Select(i => i with { Until = now + TimeSpan.FromSeconds(i.SecondsLeft) }).Where(i => i.Prompts && !_invites.Knows(i.Id)))
+        {
+            SetInvites(v => v with { Carried = [.. v.Carried.TakeLast(InvitesView.MaxPinned - 1), invite] });
+            var other = invite.OtherServer(me.Server);
+            Note($"invite: {invite.From} invites to {invite.Game}{(other.Length > 0 ? " on " + other : "")}, through the Identity Provider");
+            Toast(Notices.InviteElsewhere(invite.From, GameLabels.Name(invite.Game, Games), invite.Activity, other));
+        }
+    }
+
+    /// <summary>Has the Identity Provider tell a friend who is not on this server. An invite that cannot reach them is taken back.</summary>
+    private async Task CarryInviteAsync(SeatApi api, string seatToken, string gamertag, Invite invite)
+    {
+        try
+        {
+            var who = Ident() ?? throw ApiException.Refused(Profile.Message ?? Strings.SignInFirst);
+            var token = await _network.GetAsync(who with { Server = "" }, _life.Token).ConfigureAwait(false);
+            try
+            {
+                if (!await _identity.InviteAsync(token, NetworkGame, gamertag, invite, who.Server, api.Game!, _life.Token).ConfigureAwait(false))
+                {
+                    throw new ApiException(ApiError.Refused, Strings.NoSuchGamertag) { Code = "NOT_FRIEND" };
+                }
+            }
+            catch (ApiException e) when (e.Kind == ApiError.SignedOut)
+            {
+                _network.Forget(token);
+                throw;
+            }
+        }
+        catch (ApiException)
+        {
+            try
+            {
+                await api.DeclineInviteAsync(seatToken, invite.Id, _life.Token).ConfigureAwait(false);
+            }
+            catch (ApiException e)
+            {
+                Note($"invite: take back {invite.Id}: {e.Code ?? e.Message}"); // it lapses by itself
+            }
+            throw;
+        }
+    }
+
     /// <summary>Takes the invites whose time ran out on this PC's clock off the lists (the pinned rows go with them).</summary>
     private void PruneLapsedInvites()
     {
         var now = _clock.GetUtcNow();
         var invites = _invites;
-        if (invites.Incoming.Any(i => i.Until <= now) || invites.Elsewhere.Any(i => i.Until <= now))
+        if (invites.Incoming.Concat(invites.Elsewhere).Concat(invites.Carried).Any(i => i.Until <= now))
         {
-            SetInvites(v => v with { Incoming = [.. v.Incoming.Where(i => i.Until > now)], Elsewhere = [.. v.Elsewhere.Where(i => i.Until > now)] });
+            SetInvites(v => v with
+            {
+                Incoming = [.. v.Incoming.Where(i => i.Until > now)],
+                Elsewhere = [.. v.Elsewhere.Where(i => i.Until > now)],
+                Carried = [.. v.Carried.Where(i => i.Until > now)],
+            });
         }
     }
 
@@ -284,7 +360,11 @@ public sealed partial class Launcher
         try
         {
             var invite = await call.Api.SendInviteAsync(call.Token, gamertag, _life.Token).ConfigureAwait(false);
-            Note($"invite: sent to {gamertag}");
+            if (invite.Away)
+            {
+                await CarryInviteAsync(call.Api, call.Token, gamertag, invite).ConfigureAwait(false);
+            }
+            Note($"invite: sent to {gamertag}{(invite.Away ? ", through the Identity Provider" : "")}");
             var expires = _clock.GetUtcNow() + TimeSpan.FromSeconds(invite.SecondsLeft);
             SetInvites(v => v with { Sent = [.. v.Sent.Where(s => !string.Equals(s.To, gamertag, StringComparison.OrdinalIgnoreCase)), new SentInvite(gamertag, invite.LobbyId, expires)] });
             Toast(Notices.Invite("invite_sent", gamertag));

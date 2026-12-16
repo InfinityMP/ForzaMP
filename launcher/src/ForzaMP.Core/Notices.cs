@@ -32,8 +32,13 @@ public static class Notices
     /// An invite the player cannot take from here (another game than the one played, or no game session of its game; owner,
     /// 2026-11-24): only "{name} is inviting you to play {game}", the lobby's activity under it; no hold, no accept.
     /// </summary>
-    public static Toast InviteElsewhere(string name, string game, InviteActivity activity) =>
-        new(InviteElsewhereText(name, game), ActivityText(activity), ToastKind.Friend) { Always = true };
+    /// <param name="server">The address of the server it is into, when that is not the one in use; else "".</param>
+    public static Toast InviteElsewhere(string name, string game, InviteActivity activity, string server = "") =>
+        new(InviteElsewhereText(name, game), InviteDetail(activity, server), ToastKind.Friend) { Always = true };
+
+    /// <summary>"Private lobby", or "Private lobby · on play.example.net" for a server other than the one in use.</summary>
+    public static string InviteDetail(InviteActivity activity, string server) =>
+        ActivityText(activity) + (Uri.TryCreate(server, UriKind.Absolute, out var at) ? " · " + Strings.F("invites.on_server", ("server", at.Authority)) : "");
 
     /// <summary>"{name} is inviting you to play {game}" (the pinned rows say it too).</summary>
     public static string InviteElsewhereText(string name, string game) => Strings.F("invites.elsewhere", ("name", name), ("game", game));
@@ -67,7 +72,7 @@ public static class Notices
             "FRIENDS_ONLY" => "private_friends",
             "RATE_LIMITED" => "slow_down",
             "BARRED" => accepting ? "invite_join_failed" : "invite_barred", // removed from this lobby: barred for its life
-            _ => accepting ? "invite_join_failed" : "invite_failed", // FRIEND_OFFLINE, IN_LOBBY, BARRED, GAME_MISMATCH, anything else
+            _ => accepting ? "invite_join_failed" : "invite_failed", // IN_LOBBY, BARRED, GAME_MISMATCH, anything else
         }),
     };
 

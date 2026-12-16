@@ -11,7 +11,7 @@
 use super::App;
 use crate::error::SeatError;
 use crate::hub::EndReason;
-use fi_identity::{Client, Error, TokenError, Verifier, batches, believable};
+use fi_identity::{Client, Error, Friend, TokenError, Verifier, batches, believable};
 use fi_protocol::seat::SeatCode;
 use fi_registry::{Profile, Registry, SignInError, name_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,6 +23,8 @@ use std::time::Duration;
 const KEYS_EVERY_MS: i64 = 30_000;
 /// A player's friends are read at most this often.
 const FRIENDS_EVERY_MS: i64 = 60_000;
+/// And this often when they invite someone who is not among them.
+const FRIENDS_AGAIN_MS: i64 = 10_000;
 /// Between two passes of the seat check.
 const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// Between two passes while the provider does not serve the check.
@@ -93,6 +95,8 @@ struct Player {
     token: Option<(String, String)>,
     seen_ms: i64,
     friends_ms: Option<i64>,
+    /// Their friends' gamertags by name key, those who never played here too.
+    friends: HashMap<String, String>,
     /// Told gone at this instant (Unix seconds): only a token issued later is taken.
     gone_at: Option<u64>,
 }
@@ -240,6 +244,11 @@ impl Identity {
         })
     }
 
+    /// The gamertag of `key`'s friend `other`, as the provider last said.
+    pub(super) fn friend_named(&self, key: &str, other: &str) -> Option<String> {
+        self.players().get(key)?.friends.get(other).cloned()
+    }
+
     /// Keeps `token` as the player's last; answers whether their friends are due to be read.
     fn keep(&self, key: &str, token: &str, aud: &str, now: i64) -> bool {
         let mut players = self.players();
@@ -294,6 +303,7 @@ impl App {
             })?;
         for old in signed_in.erased {
             self.hub().end_name(&old.key, EndReason::SignOut, now);
+            identity.players().remove(&old.key);
             tracing::info!(name = %old.key, "a gamertag passed to another account: its old profile is erased");
             self.profile_erased(old.ids.iter().map(|g| g.xuid).collect())
                 .await;
@@ -353,34 +363,67 @@ impl App {
             return;
         }
         // Off the request: a slow provider delays no seat, and the friends polls see the change.
-        let (app, client) = (self.clone(), identity.client.clone());
+        let app = self.clone();
         let (key, credential, token) = (key.to_owned(), credential.to_owned(), token.to_owned());
         tokio::spawn(async move {
-            match call(&client, move |c| c.friends(&token)).await {
-                Ok(friends) => {
-                    let uids: Vec<String> = friends.into_iter().map(|f| f.uid).collect();
-                    app.friends_read(&key, &credential, &uids);
-                }
-                Err(e) => {
-                    tracing::warn!(name = %key, error = %e, "friends were not read at the Identity Provider");
-                    if let Some(p) = app.identity().players().get_mut(&key) {
-                        p.friends_ms = None;
-                    }
-                }
+            if !app.read_friends(&key, &credential, token).await
+                && let Some(p) = app.identity().players().get_mut(&key)
+            {
+                p.friends_ms = None;
             }
         });
     }
 
-    /// The friends of `key` are the accounts `uids`, says the provider; those who never played here
-    /// are left out.
-    pub fn friends_read(&self, key: &str, credential: &str, uids: &[String]) {
+    async fn read_friends(&self, key: &str, credential: &str, token: String) -> bool {
+        match call(&self.identity().client, move |c| c.friends(&token)).await {
+            Ok(friends) => {
+                self.friends_read(key, credential, friends);
+                true
+            }
+            Err(e) => {
+                tracing::warn!(name = %key, error = %e, "friends were not read at the Identity Provider");
+                false
+            }
+        }
+    }
+
+    /// Reads the friends of `key` again, unless that was tried just now.
+    pub(super) async fn friends_again(&self, key: &str) {
         let now = self.now();
+        let credential = self.registry().credential(key).ok().flatten();
+        let token = {
+            let mut players = self.identity().players();
+            players.get_mut(key).and_then(|p| {
+                if p.friends_ms.is_some_and(|at| now - at < FRIENDS_AGAIN_MS) {
+                    return None;
+                }
+                p.friends_ms = Some(now);
+                p.token.as_ref().map(|(token, _)| token.clone())
+            })
+        };
+        if let (Some(credential), Some(token)) = (credential, token) {
+            self.read_friends(key, &credential, token).await;
+        }
+    }
+
+    /// The friends of `key` are `friends`, says the provider. Those who never played here are kept
+    /// in memory only, by name, so that they can be invited.
+    pub fn friends_read(&self, key: &str, credential: &str, friends: Vec<Friend>) {
+        let now = self.now();
+        let uids: Vec<String> = friends.iter().map(|f| f.uid.clone()).collect();
         let changed = {
             let mut registry = self.registry();
             match registry.credential(key) {
                 // The gamertag may have passed on meanwhile.
                 Ok(Some(c)) if c == credential => {
-                    registry.set_account_friends(key, self.identity().issuer(), uids, now)
+                    if let Some(p) = self.identity().players().get_mut(key) {
+                        p.friends = friends
+                            .into_iter()
+                            .filter(|f| fi_protocol::registry::account_name_ok(&f.name))
+                            .map(|f| (name_key(&f.name), f.name))
+                            .collect();
+                    }
+                    registry.set_account_friends(key, self.identity().issuer(), &uids, now)
                 }
                 Ok(_) => Ok(false),
                 Err(e) => Err(e),

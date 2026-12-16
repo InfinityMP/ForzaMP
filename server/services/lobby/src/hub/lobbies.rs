@@ -45,6 +45,8 @@ pub(crate) struct InviteRow {
     kind: &'static str,
     created_ms: i64,
     expires_ms: i64,
+    /// A place in the lobby is kept for it (not while its invitee still has to start the game).
+    holds: bool,
     /// Seen expired by the tick (its going moved the cursor).
     expired: bool,
 }
@@ -753,6 +755,7 @@ impl Hub {
             kind: "allowed",
             created_ms: now,
             expires_ms: now + st::ALLOWED_TTL_SECS as i64 * SEC,
+            holds: true,
             expired: false,
         };
         self.social.asks.remove(rid);
@@ -761,14 +764,14 @@ impl Hub {
         Ok(())
     }
 
-    /// Seats plus reserved seats plus pending (unexpired) invites into `l` (§16.2's capacity
+    /// Seats plus reserved seats plus the places pending invites into `l` keep (§16.2's capacity
     /// check).
     fn taken(&self, l: &LobbyState, now: i64) -> u32 {
         let pending = self
             .social
             .invites
             .values()
-            .filter(|i| i.lobby_id == l.id && i.live(now))
+            .filter(|i| i.lobby_id == l.id && i.holds && i.live(now))
             .count();
         l.players()
             .saturating_add(u32::try_from(pending).unwrap_or(u32::MAX))
@@ -790,18 +793,27 @@ impl Hub {
             activity,
             expires_at: secs(i.expires_ms),
             generated_at: secs(now),
+            away: false,
+        }
+    }
+
+    /// An invite as its sender sees it.
+    fn sent_view(&self, i: &InviteRow, now: i64) -> st::Invite {
+        st::Invite {
+            away: !self.online(&i.to_key),
+            ..self.invite_view(i, now)
         }
     }
 
     /// `POST /seat/v1/invites {name}` (§16.2) after the shape and the caller's presence: `to` is
-    /// the invitee (`None`: no such live name), `friend` whether it is the caller's accepted
-    /// friend.
+    /// the caller's friend of that name (key, gamertag), `in_game` whether they are in this game
+    /// here. One who is not gets time to start it, and no place is kept meanwhile.
     pub fn send_invite(
         &mut self,
         from: &Who,
         game: &str,
         to: Option<(String, String)>,
-        friend: bool,
+        in_game: bool,
         now: i64,
     ) -> Result<Invited, SeatCode> {
         let id = self
@@ -818,13 +830,9 @@ impl Hub {
         {
             return Err(SeatCode::NotLeader);
         }
-        let (to_key, to_gamertag) = match to {
-            Some(t) if friend => t,
-            _ => return Err(SeatCode::NotFriend),
-        };
-        if !self.online(&to_key) {
-            return Err(SeatCode::FriendOffline);
-        }
+        let (to_key, to_gamertag) = to.ok_or(SeatCode::NotFriend)?;
+        // A session outlives its launcher by a while.
+        let in_game = in_game && self.online(&to_key);
         if l.member(&to_key).is_some() {
             return Err(SeatCode::InLobby);
         }
@@ -834,7 +842,7 @@ impl Hub {
         if let Some(i) = self.social.invites.values().find(|i| {
             i.from_key == from.key && i.to_key == to_key && i.lobby_id == id && now < i.expires_ms
         }) {
-            return Ok(Invited::Pending(self.invite_view(i, now)));
+            return Ok(Invited::Pending(self.sent_view(i, now)));
         }
         if self.taken(l, now) >= l.seats {
             return Err(SeatCode::LobbyFull);
@@ -857,10 +865,17 @@ impl Hub {
             lobby_id: id,
             kind: "invite",
             created_ms: now,
-            expires_ms: now + st::INVITE_TTL_SECS as i64 * SEC,
+            expires_ms: now
+                + SEC
+                    * if in_game {
+                        st::INVITE_TTL_SECS
+                    } else {
+                        st::INVITE_WAITING_TTL_SECS
+                    } as i64,
+            holds: in_game,
             expired: false,
         };
-        let view = self.invite_view(&row, now);
+        let view = self.sent_view(&row, now);
         self.social.invites.insert(row.id.clone(), row);
         self.bump();
         Ok(Invited::Created(view))
@@ -897,8 +912,8 @@ impl Hub {
             self.bump();
             return Ok(());
         }
-        // The invite's own reservation counts in `taken`; it frees its place as it is used.
-        if self.taken(l, now).saturating_sub(1) >= l.seats {
+        // The place the invite keeps counts in `taken`; it is the one used now.
+        if self.taken(l, now).saturating_sub(u32::from(inv.holds)) >= l.seats {
             return Err(SeatCode::LobbyFull);
         }
         self.social.invites.remove(&inv.id);
@@ -926,13 +941,14 @@ impl Hub {
         self.accept_invite(who, &inv, game, now)
     }
 
-    /// `POST /seat/v1/invites/{id}/decline` (§16.3; idempotent, an unknown id is fine).
+    /// `POST /seat/v1/invites/{id}/decline` (§16.3; idempotent, an unknown id is fine): the invitee
+    /// declines, or the sender takes it back.
     pub fn decline_invite(&mut self, key: &str, invite_id: &str) {
         if self
             .social
             .invites
             .get(invite_id)
-            .is_some_and(|i| i.to_key == key)
+            .is_some_and(|i| i.to_key == key || i.from_key == key)
         {
             self.social.invites.remove(invite_id);
             self.bump();
@@ -973,7 +989,7 @@ impl Hub {
                 .into_iter()
                 .map(|i| self.invite_view(i, now))
                 .collect(),
-            sent: sent.into_iter().map(|i| self.invite_view(i, now)).collect(),
+            sent: sent.into_iter().map(|i| self.sent_view(i, now)).collect(),
             requests: requests
                 .into_iter()
                 .map(|a| Self::ask_view(a, now))

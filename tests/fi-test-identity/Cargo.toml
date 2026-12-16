@@ -10,6 +10,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+fi-identity = { path = "../../server/crates/fi-identity" }
 fi-lobby = { path = "../../server/services/lobby" }
 # The pin of fi-identity.
 identity-token = { git = "https://github.com/InfinityMP/NobodyPlaysLonelyNow", rev = "35fb413fd04986fa2a3c170a686f140f8727a082" }

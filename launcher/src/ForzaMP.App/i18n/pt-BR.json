@@ -1144,6 +1144,7 @@
   "core.toast.back_online_body": "Conectado a {server}",
   "invites.toast.title": "{name} convida você para jogar",
   "invites.elsewhere": "{name} está convidando você para jogar {game}",
+  "invites.on_server": "em {server}",
   "invites.toast.seconds": "{n} s",
   "invites.toast.hold": "Segure",
   "invites.toast.to_accept": "para aceitar",

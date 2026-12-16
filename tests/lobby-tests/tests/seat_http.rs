@@ -576,7 +576,7 @@ async fn zz_every_contract_code_is_exercised() {
                     | "SESSION_REQUIRED" | "LOBBY_NOT_FOUND" | "LOBBY_LIMIT" | "OWN_LOBBY"
                     | "IN_LOBBY" | "BARRED" | "LOBBY_FULL" | "INVITE_ONLY" | "FRIENDS_ONLY"
                     | "REQUEST_OPEN" | "REQUEST_LIMIT" | "NOT_LEADER" | "NO_LOBBY"
-                    | "NOT_FRIEND" | "FRIEND_OFFLINE" | "PENDING_LIMIT" | "INVITE_NOT_FOUND"
+                    | "NOT_FRIEND" | "PENDING_LIMIT" | "INVITE_NOT_FOUND"
                     // The Identity Provider's accounts: exercised in identity.rs.
                     | "ADDRESS_UNKNOWN" | "IDENTITY_UNAVAILABLE"
                     | "INVITE_EXPIRED" | "REQUEST_GONE" | "REQUEST_ELSEWHERE" | "NOT_ALLOWED"

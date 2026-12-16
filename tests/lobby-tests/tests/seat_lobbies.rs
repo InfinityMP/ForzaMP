@@ -863,11 +863,55 @@ async fn invites_into_a_private_lobby() {
         .post("/seat/v1/invites", &lead.token, json!({"name": "Nobody"}))
         .await;
     assert_eq!((s, code(&v)), (StatusCode::NOT_FOUND, "NOT_FRIEND"));
+    // A friend who is not here is invited all the same, and the sender's launcher tells them
+    // elsewhere; so is one who never played here. Neither takes a place (3: the leader, and two).
     t.delete("/seat/v1/presence", &gone.token).await;
+    t.befriend("Leader", "Newcomer");
+    let mut away = Vec::new();
+    for name in ["gone", "newcomer"] {
+        let (s, v) = t
+            .post("/seat/v1/invites", &lead.token, json!({"name": name}))
+            .await;
+        assert_eq!(
+            (s, &v["invite"]["away"]),
+            (StatusCode::CREATED, &json!(true))
+        );
+        let i: st::Invite = serde_json::from_value(v["invite"].clone()).unwrap();
+        assert_eq!(
+            i.expires_at - i.generated_at,
+            st::INVITE_WAITING_TTL_SECS as i64
+        );
+        away.push(i);
+    }
+    assert_eq!(away[1].to, "Newcomer");
+    // Whoever has a profile here is a friend by the account, whatever the name: no longer friends,
+    // no invite.
+    let uids = [fi_test_identity::uid("Pal"), fi_test_identity::uid("Gone")];
+    let app = &t.app;
+    app.registry()
+        .set_account_friends("leader", fi_test_identity::ISSUER, &uids[..1], app.now())
+        .unwrap();
     let (s, v) = t
         .post("/seat/v1/invites", &lead.token, json!({"name": "Gone"}))
         .await;
-    assert_eq!((s, code(&v)), (StatusCode::CONFLICT, "FRIEND_OFFLINE"));
+    assert_eq!((s, code(&v)), (StatusCode::NOT_FOUND, "NOT_FRIEND"));
+    // They come, and find it; nobody else can take it. The sender takes the other one back.
+    let newcomer = seated(&t, "Newcomer", 7).await;
+    let (_, v) = t.get("/seat/v1/invites", &newcomer.token).await;
+    assert_eq!(v["incoming"][0]["inviteId"], away[1].invite_id.as_str());
+    assert!(v["incoming"][0].get("away").is_none());
+    let accept = format!("/seat/v1/invites/{}/accept", away[1].invite_id);
+    let (s, _) = t.post(&accept, &stranger.token, json!({})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, v) = t.post(&accept, &newcomer.token, json!({})).await;
+    assert_eq!((s, &v["seat"]["lobbyId"]), (StatusCode::OK, &json!(id)));
+    t.delete("/seat/v1/lobby", &newcomer.token).await;
+    let back = format!("/seat/v1/invites/{}/decline", away[0].invite_id);
+    t.post(&back, &lead.token, json!({})).await;
+    assert_eq!(
+        t.get("/seat/v1/invites", &lead.token).await.1["sent"],
+        json!([])
+    );
     // Pal's inbox long-poll wakes on the invite.
     let poll = {
         let (t, tok) = (t.clone(), pal.token.clone());

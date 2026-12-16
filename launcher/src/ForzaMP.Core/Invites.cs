@@ -40,6 +40,15 @@ public sealed record Invite(string Id, string From, InviteActivity Activity, str
     /// <summary>The game the invite is for: the <c>X-Fi-Game</c> of the inbox that listed it (the inbox lists one game's invites); "" when not known.</summary>
     public string Game { get; init; } = "";
 
+    /// <summary>The address of the server it is into, when the Identity Provider carried it; "" for the server in use.</summary>
+    public string Server { get; init; } = "";
+
+    /// <summary><see cref="Server"/> when it is not <paramref name="used"/>, the server in use; else "".</summary>
+    public string OtherServer(string used) => Launcher.Audience(used) == Server ? "" : Server;
+
+    /// <summary>One the player sent, to a friend who is not on this server: the Identity Provider tells them.</summary>
+    public bool Away { get; init; }
+
     /// <summary>When it lapses on this PC's clock (set when the launcher read it: now + <see cref="SecondsLeft"/>); the pinned rows go then.</summary>
     public DateTimeOffset Until { get; init; } = DateTimeOffset.MaxValue;
 
@@ -86,12 +95,22 @@ public sealed record InvitesView(IReadOnlyList<Invite> Incoming, IReadOnlyList<S
     public IReadOnlyList<Invite> Elsewhere { get; init; } = [];
 
     /// <summary>
+    /// The invites that came through the Identity Provider, because the player was not on the inviter's server: said as
+    /// <see cref="Elsewhere"/> ones are. Once the player is in that game on that server, its inbox lists the invite, to accept.
+    /// </summary>
+    public IReadOnlyList<Invite> Carried { get; init; } = [];
+
+    /// <summary>Any list holds the invite <paramref name="id"/>.</summary>
+    public bool Knows(string id) => Incoming.Concat(Elsewhere).Concat(Carried).Any(i => i.Id == id);
+
+    /// <summary>
     /// What the friends lists pin at their top while valid (the launcher's friends panel, the overlay's Friends pane): every
     /// invite to the player that may prompt and has not lapsed on this PC's clock, the oldest first, at most <see cref="MaxPinned"/>.
     /// </summary>
     public IReadOnlyList<(Invite Invite, bool Acceptable)> Pinned(DateTimeOffset now) =>
         [.. Incoming.Where(i => i.Prompts && i.Until > now).Select(i => (i, true))
-            .Concat(Elsewhere.Where(i => i.Prompts && i.Until > now && Incoming.All(x => x.Id != i.Id)).Select(i => (i, false)))
+            .Concat(Elsewhere.Concat(Carried).Where(i => i.Prompts && i.Until > now).Select(i => (i, false)))
+            .DistinctBy(p => p.Item1.Id)
             .OrderBy(p => p.Item1.Until).ThenBy(p => p.Item1.Id, StringComparer.Ordinal).Take(MaxPinned)];
 
     public bool IsSending(string name) => Sending.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
