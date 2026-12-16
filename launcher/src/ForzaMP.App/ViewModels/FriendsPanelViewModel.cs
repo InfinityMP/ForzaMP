@@ -399,9 +399,9 @@ public sealed class FriendsPanelViewModel : LayerViewModel
 
     public ICommand AddCommand { get; }
 
-    /// <summary>3-16 of A-Z a-z 0-9 _ - (the server's rule).</summary>
+    /// <summary>A gamertag another player can have.</summary>
     public static bool ValidName(string name) =>
-        ForzaMP.Core.Gamertag.Valid(name);
+        ForzaMP.Core.Gamertag.Known(name);
 
     private void Add()
     {

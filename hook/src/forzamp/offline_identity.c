@@ -30,13 +30,13 @@ int fi_offline_identity(const wchar_t *xuid, const wchar_t *gamertag, unsigned l
     if (n == 0 || xuid[0] == L'0' || (!(v >= FI_OFFLINE_FIRST && v <= FI_OFFLINE_LAST) && v < FI_ACCOUNT_FLOOR)) {
         return 0;
     }
-    /* the launcher's profile name rule (ProfileName.cs): 1-20 ASCII letters or digits, a letter first */
+    /* the launcher's profile name rule (ProfileName.cs): 1-20 ASCII letters, digits, '_' or '-' (a provider's gamertag) */
     size_t t = 0;
     for (; gamertag[t]; ++t) {
         wchar_t c = gamertag[t];
         int letter = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
         int digit = c >= L'0' && c <= L'9';
-        if (t >= 20 || !(letter || (digit && t > 0))) {
+        if (t >= 20 || !(letter || digit || c == L'_' || c == L'-')) {
             return 0;
         }
     }

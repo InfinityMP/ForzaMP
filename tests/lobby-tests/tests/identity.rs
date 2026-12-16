@@ -213,6 +213,39 @@ async fn a_token_signs_in_and_keeps_the_same_profile() {
 }
 
 #[tokio::test]
+async fn the_providers_gamertags_are_taken_as_they_are() {
+    let (t, _) = server().await;
+    // Longer than the games show, a digit first, the provider's signs, a name reserved here; and
+    // two that look the same in a game are two players.
+    let names = [
+        "Sixteen_Chars-01",
+        "Sixteen_Chars-02",
+        "7up",
+        "_rider-",
+        "Host",
+    ];
+    let mut seen = HashSet::new();
+    for (i, name) in names.iter().enumerate() {
+        let s = session(&t, name, &format!("u{i}")).await;
+        assert_eq!(s["name"], *name);
+        assert!(seen.insert(s["xuid"].to_string()), "{name}");
+        let path = format!("/seat/v1/profiles/{name}");
+        let (_, v) = t.call(Method::GET, &path, None, IP, None).await;
+        assert_eq!(
+            v,
+            json!({"name": name, "registered": true, "reserved": false})
+        );
+    }
+    let (s, v) = send(
+        &t,
+        "/seat/v1/presence",
+        &token_at("not a tag", "u9", HERE, T0),
+    )
+    .await;
+    assert_eq!((s, code(&v)), (StatusCode::UNAUTHORIZED, "TOKEN_INVALID"));
+}
+
+#[tokio::test]
 async fn only_a_good_token_for_this_server_is_taken() {
     let (t, said) = server().await;
     let now = u64::try_from(T0 / 1000).unwrap();

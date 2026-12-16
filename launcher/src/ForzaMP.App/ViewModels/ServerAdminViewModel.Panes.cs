@@ -34,7 +34,7 @@ public sealed partial class ServerAdminViewModel
         SaveNameCommand = RelayCommand.Async(() => PatchAsync(new AdminSettingsPatch(Name: _nameText.Trim())), () => _settings is not null && _nameText.Trim().Length is > 0 and <= 48);
         SavePrivacyCommand = RelayCommand.Async(SavePrivacyAsync, () => _privacy is not null && _privacyText.Length > 0);
         ResetPrivacyCommand = RelayCommand.Async(ResetPrivacyAsync, () => _privacy is { BuiltIn: false });
-        OtherNameCommand = RelayCommand.Async(() => PlayerActionAsync(_otherName.Trim(), online: false), () => ForzaMP.Core.Gamertag.Valid(_otherName.Trim()));
+        OtherNameCommand = RelayCommand.Async(() => PlayerActionAsync(_otherName.Trim(), online: false), () => ForzaMP.Core.Gamertag.Known(_otherName.Trim()));
         CreateBackupCommand = RelayCommand.Async(CreateBackupAsync, () => Online && !_loading);
         FollowLogsCommand = new RelayCommand(() => LogsFollowing = !LogsFollowing);
     }

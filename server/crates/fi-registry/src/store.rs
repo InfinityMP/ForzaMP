@@ -886,6 +886,17 @@ impl Registry {
         if self.is_reserved(gamertag) {
             return Err(RegisterError::Reserved);
         }
+        self.insert_profile(gamertag, stored, ip_hash, now)
+    }
+
+    /// A new row for `gamertag`, whose rules the caller checked; `Taken` when there is one.
+    pub(crate) fn insert_profile(
+        &mut self,
+        gamertag: &str,
+        stored: &StoredPin,
+        ip_hash: &str,
+        now: i64,
+    ) -> Result<Profile, RegisterError> {
         let key = name_key(gamertag);
         let tx = self.conn.transaction()?;
         let inserted = tx.execute(

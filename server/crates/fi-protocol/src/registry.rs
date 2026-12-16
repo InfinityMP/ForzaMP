@@ -123,6 +123,18 @@ pub fn name_rule(name: &str) -> Option<&'static str> {
     None
 }
 
+/// The longest gamertag of an account at an Identity Provider.
+pub const ACCOUNT_NAME_MAX: usize = 16;
+
+/// Whether `name` can be a gamertag of an Identity Provider: the provider's own rule decides, this
+/// only bounds what the server stores, logs and hands to the games (which show 15 characters).
+pub fn account_name_ok(name: &str) -> bool {
+    (1..=ACCOUNT_NAME_MAX).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Whether `name` is reserved (ASCII case-insensitive).
 pub fn is_reserved(name: &str) -> bool {
     RESERVED_NAMES.iter().any(|r| r.eq_ignore_ascii_case(name))
@@ -344,6 +356,9 @@ mod tests {
         assert_eq!(name_rule(&"a".repeat(15)), None);
         assert_eq!(name_rule("a_b"), Some("charset"));
         assert_eq!(name_rule("7up"), Some("first_letter"));
+        assert!(account_name_ok("7up_the-Road_16c") && account_name_ok("Admin"));
+        assert!(!account_name_ok("") && !account_name_ok(&"a".repeat(17)));
+        assert!(!account_name_ok("a b") && !account_name_ok("a#1"));
         assert!(is_reserved("ADMIN") && !is_reserved("Admin2"));
         assert_eq!(pin_rule("482913"), None);
         for bad in ["12345", "1234567", "12a456", "１２３４５６"] {

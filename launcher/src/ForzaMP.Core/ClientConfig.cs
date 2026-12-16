@@ -456,4 +456,8 @@ public static class Gamertag
     /// <summary>1-15 ASCII letters or digits, the first a letter (the game's rule; the server compares names case-insensitively).</summary>
     public static bool Valid(string? name) =>
         name is { Length: >= 1 and <= MaxLength } && char.IsAsciiLetter(name[0]) && name.All(char.IsAsciiLetterOrDigit);
+
+    /// <summary>Another player's gamertag: the rule above, or an Identity Provider's (up to 16 characters, also <c>_</c> and <c>-</c>).</summary>
+    public static bool Known(string? name) =>
+        name is { Length: >= 1 and <= 16 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 }

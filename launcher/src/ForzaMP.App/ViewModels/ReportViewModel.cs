@@ -88,7 +88,7 @@ public sealed class ReportViewModel : PageViewModel
 
     public static int DetailsMax => CoreStrings.ReportDetailsMax;
 
-    public bool CanSend => !Report.Busy && Links.ValidName(_name)
+    public bool CanSend => !Report.Busy && ForzaMP.Core.Gamertag.Known(_name)
         && !string.Equals(_name, Launcher.Settings.Name, StringComparison.OrdinalIgnoreCase);
 
     public string Note => Report.Note ?? "";

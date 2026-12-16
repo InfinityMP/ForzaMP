@@ -5,7 +5,6 @@
 use crate::name_key;
 use crate::pin::StoredPin;
 use crate::store::{Profile, RegisterError, Registry, StoreError};
-use fi_protocol::registry as reg;
 use rusqlite::{OptionalExtension, params};
 
 /// What the `pin_hash` of an account's row holds. It is no hash: no PIN ever matches it.
@@ -29,7 +28,8 @@ pub struct AccountSignIn {
 
 impl Registry {
     /// The profile of the account (`issuer`, `uid`) with the gamertag `name`, made now if it has
-    /// none. Refuses like a registration: banned here, the name rule, a reserved name.
+    /// none. The gamertag is the provider's and taken as it is: this server's name rule and reserved
+    /// names are for its own registrations. Refuses who is banned here.
     pub fn account_sign_in(
         &mut self,
         issuer: &str,
@@ -61,12 +61,6 @@ impl Registry {
                 erased: Vec::new(),
             });
         }
-        if let Some(rule) = reg::name_rule(name) {
-            return Err(RegisterError::NameInvalid(rule));
-        }
-        if self.is_reserved(name) {
-            return Err(RegisterError::Reserved);
-        }
         let mut erased = Vec::new();
         let stale = [Some(key.clone()), self.account_key(issuer, uid)?];
         for old in stale.into_iter().flatten() {
@@ -77,7 +71,7 @@ impl Registry {
                 erased.extend(self.erase(row, None, now)?);
             }
         }
-        let profile = self.register(name, &stored, ip_hash, now)?;
+        let profile = self.insert_profile(name, &stored, ip_hash, now)?;
         self.conn.execute(
             "UPDATE profile SET issuer = ?2, uid = ?3 WHERE name_key = ?1",
             params![key, issuer, uid],

@@ -167,6 +167,9 @@ impl Identity {
         let uid = claims
             .uid
             .ok_or_else(|| token_invalid("the identity token names no account"))?;
+        if !fi_protocol::registry::account_name_ok(&claims.name) {
+            return Err(token_invalid("the identity token names no gamertag"));
+        }
         Ok(Account {
             uid,
             name: claims.name,

@@ -919,7 +919,7 @@ public sealed class GameOverlay
                 {
                     return Refused(Strings.RegisterToAddFriends);
                 }
-                if (!Gamertag.Valid(name))
+                if (!Gamertag.Known(name))
                 {
                     return Refused(Strings.NameRule);
                 }
@@ -1024,7 +1024,7 @@ public sealed class GameOverlay
                 {
                     return Refused(T("settings.report.gate"));
                 }
-                if (!Gamertag.Valid(name) || string.Equals(name, l.Settings.Name, StringComparison.OrdinalIgnoreCase))
+                if (!Gamertag.Known(name) || string.Equals(name, l.Settings.Name, StringComparison.OrdinalIgnoreCase))
                 {
                     return Invalid("name: another player's gamertag");
                 }

@@ -1533,17 +1533,17 @@ static int launch_v4_handshake(void) {
     size_t base_size = launch_v4_text(n, "gameBase", base, sizeof(base));
     size_t game_size = launch_v4_text(n, "game", launch_dev_game, sizeof(launch_dev_game));
     size_t xuid_size = launch_v4_text(n, "xuid", xuid, sizeof(xuid));
-    size_t tag_size = launch_v4_text(n, "name", tag, 16); /* SEAT_API.md 2.1: 1-15 */
-    int game_ok = game_size > 0, tag_ok = tag_size > 0 && ((tag[0] >= 'a' && tag[0] <= 'z') || (tag[0] >= 'A' && tag[0] <= 'Z'));
+    size_t tag_size = launch_v4_text(n, "name", tag, 17); /* 1-16: a provider's gamertag; the game shows 15 */
+    int game_ok = game_size > 0, tag_ok = tag_size > 0;
     for (size_t i = 0; i < game_size; ++i) game_ok &= (launch_dev_game[i] >= 'a' && launch_dev_game[i] <= 'z') ||
                                                      (launch_dev_game[i] >= '0' && launch_dev_game[i] <= '9');
     for (size_t i = 0; i < tag_size; ++i) tag_ok &= (tag[i] >= 'a' && tag[i] <= 'z') || (tag[i] >= 'A' && tag[i] <= 'Z') ||
-                                                   (tag[i] >= '0' && tag[i] <= '9');
+                                                   (tag[i] >= '0' && tag[i] <= '9') || tag[i] == '_' || tag[i] == '-';
     const char *why = !token_size ? "the seat answer has no sessionKey"
                       : !base_size || !launch_custom_server_ok(base, base_size) ? "the seat answer's gameBase is not http[s]://host[:port]"
                       : !game_ok ? "the seat answer's game is not a game id (lower-case letters and digits)"
                       : !launch_dev_u64(xuid, xuid_size, &xuid_value) ? "the seat answer's xuid is not a decimal XUID"
-                      : !tag_ok ? "the seat answer's name is not 1-15 letters or digits, the first a letter"
+                      : !tag_ok ? "the seat answer's name is not 1-16 letters, digits, '_' or '-'"
                       : !now ? "no clock"
                              : 0;
     if (why) {

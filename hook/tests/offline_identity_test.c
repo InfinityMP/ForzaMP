@@ -32,9 +32,10 @@ int main(void) {
     expect(0, L"25332747903959x5", L"Alpha", 0);
     expect(0, L"99999999999999999999", L"Alpha", 0); /* overflows */
     expect(0, L"123456789012345678901", L"Alpha", 0); /* 21 digits */
-    /* the profile name rule: 1-20 ASCII letters or digits, a letter first */
+    /* the profile name rule: 1-20 ASCII letters, digits, '_' or '-' */
     expect(0, L"2533274790395905", L"", 0);
-    expect(0, L"2533274790395905", L"1Alpha", 0);
+    expect(1, L"2533274790395905", L"1Alpha", 0x9000000000001ULL);
+    expect(1, L"2533274790395905", L"_Al-pha_", 0x9000000000001ULL);
     expect(0, L"2533274790395905", L"Al pha", 0);
     expect(0, L"2533274790395905", L"Alpha#00001", 0);
     expect(0, L"2533274790395905", L"Alphabetagammadeltaep", 0); /* 21 characters */

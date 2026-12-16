@@ -323,7 +323,7 @@ public sealed class KeyboardViewModel : LayerViewModel
 
     private bool Allowed(string character) => Charset switch
     {
-        KeyboardCharset.Gamertag => character.Length == 1 && char.IsAsciiLetterOrDigit(character[0]),
+        KeyboardCharset.Gamertag => ForzaMP.Core.Gamertag.Known(character),
         KeyboardCharset.Digits => character.Length == 1 && char.IsAsciiDigit(character[0]),
         _ => true,
     };

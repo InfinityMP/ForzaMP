@@ -209,7 +209,8 @@ pub(super) async fn lookup(
     Path(name): Path<String>,
 ) -> Result<Response, SeatError> {
     reads(&app, &ip)?;
-    let answer = if fi_protocol::registry::name_rule(&name).is_some() {
+    let own = app.identity().is_none();
+    let answer = if own && fi_protocol::registry::name_rule(&name).is_some() {
         st::ProfileLookup {
             name,
             registered: false,
@@ -217,7 +218,7 @@ pub(super) async fn lookup(
         }
     } else {
         let r = app.registry();
-        let reserved = r.is_reserved(&name);
+        let reserved = own && r.is_reserved(&name);
         match r.named(&name)? {
             Some(p) => st::ProfileLookup {
                 name: p.gamertag,
