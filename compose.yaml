@@ -1,0 +1,73 @@
+# A ForzaMP server with Docker, on Linux.
+#
+#   mkdir forzamp && cd forzamp
+#   curl -fsSLO https://raw.githubusercontent.com/InfinityMP/ForzaMP/main/compose.yaml
+#   curl -fsSL -o .env https://raw.githubusercontent.com/InfinityMP/ForzaMP/main/.env.example
+#   nano .env                 # set FORZAMP_PUBLIC_IP
+#   mkdir -p games/fh2        # the game's files: HOSTING.md, section 2
+#   docker compose up -d
+#
+# Needs host networking: the server must see players' real addresses. Ports, game files, HTTPS
+# and backups: HOSTING.md.
+
+name: forzamp
+
+services:
+  server:
+    image: ghcr.io/infinitymp/forzamp-server:${FORZAMP_VERSION:-latest}
+    network_mode: host
+    restart: unless-stopped
+    # Lobbies end and the stores are written before the server goes.
+    stop_grace_period: 30s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - forzamp-data:/var/lib/forzamp-server
+      - ./games:/games:ro
+    ulimits:
+      nofile: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    # From .env (or the shell): see .env.example.
+    environment:
+      FORZAMP_PUBLIC_IP: ${FORZAMP_PUBLIC_IP:?set FORZAMP_PUBLIC_IP in .env}
+      FORZAMP_NAME: ${FORZAMP_NAME:-}
+      FORZAMP_CAPACITY: ${FORZAMP_CAPACITY:-}
+      FORZAMP_ANNOUNCE: ${FORZAMP_ANNOUNCE:-false}
+      FORZAMP_REGION: ${FORZAMP_REGION:-}
+      FORZAMP_DOMAIN: ${FORZAMP_DOMAIN:-}
+      FORZAMP_ENDPOINT: ${FORZAMP_ENDPOINT:-}
+      FORZAMP_BEHOLDER: ${FORZAMP_BEHOLDER:-}
+      FORZAMP_IDENTITY: ${FORZAMP_IDENTITY:-}
+
+  # Optional HTTPS: `docker compose --profile https up -d` with FORZAMP_DOMAIN set (its DNS
+  # pointing here, TCP ports 80 and 443 open).
+  https:
+    image: caddy:2
+    profiles: ["https"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      FORZAMP_DOMAIN: ${FORZAMP_DOMAIN:-}
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+    depends_on:
+      - server
+
+configs:
+  caddyfile:
+    content: |
+      # Caddy tells the server each player's address and replaces any a client sent.
+      {$$FORZAMP_DOMAIN} {
+      	reverse_proxy 127.0.0.1:8140
+      }
+
+volumes:
+  forzamp-data:
+  caddy-data:

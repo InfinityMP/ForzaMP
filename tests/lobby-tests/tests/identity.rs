@@ -346,10 +346,10 @@ async fn without_the_providers_keys_nobody_is_judged() {
 #[tokio::test]
 async fn friends_are_the_providers_who_played_here() {
     let (t, said) = server().await;
-    said.lock()
-        .unwrap()
-        .friends
-        .extend([("u1".into(), vec!["u2".into(), "u3".into()])]);
+    said.lock().unwrap().friends.extend([
+        ("u1".into(), vec!["u2".into(), "u3".into()]),
+        ("u2".into(), vec!["u1".into()]),
+    ]);
     presence(&t, "Second", "u2").await;
     let (first, _) = presence(&t, "First", "u1").await;
     assert_eq!(friend_names(&t, &first, 1).await, ["Second"]);

@@ -165,12 +165,13 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("private-host") => crate::private_host::main(&args[1..]),
         Some("nat") => lobby_engine::natprobe::main(&args[1..]),
         Some("check") => crate::check::cli(&args[1..]),
+        Some("config") => crate::config::cli(&args[1..]),
         Some("host") => match parse_host(&args[1..]) {
             Ok(a) => crate::host::run(a),
             Err(e) => bad(e),
         },
         Some(first) if !first.starts_with("--") => bad(format!(
-            "unknown command {first} (host, check, admin, backup, restore, gamedata, --version)"
+            "unknown command {first} (host, check, config, admin, backup, restore, gamedata, --version)"
         )),
         _ => match parse_host(&args) {
             Ok(a) => crate::host::run(a),

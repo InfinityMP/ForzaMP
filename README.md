@@ -18,8 +18,13 @@ You need your own copy of the game. Nothing of the games is distributed here.
 | `launcher/` | the ForzaMP launcher (C#) |
 | `gamedata/` | the server's own tables, and the tools that build the rest from your install |
 | `tests/` | the server's tests |
+| `deploy/` | the server's Docker image, setup script and systemd unit |
 
 Some comments in the code name design documents (`docs/...`) that are not part of this repository.
+
+## Host a server
+
+Anyone can run a ForzaMP server, on a Linux machine with Docker: see [HOSTING.md](HOSTING.md).
 
 ## Build
 

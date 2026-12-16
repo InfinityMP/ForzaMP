@@ -1,0 +1,34 @@
+# The ForzaMP server without Docker. The program is /usr/local/bin/forzamp-server, its data folder
+# /var/lib/forzamp-server, its settings server.toml in there. See HOSTING.md, section 6.
+[Unit]
+Description=ForzaMP server
+Documentation=https://github.com/InfinityMP/ForzaMP/blob/main/HOSTING.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=forzamp
+Environment=XDG_DATA_HOME=/var/lib
+StateDirectory=forzamp-server
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/forzamp-server host
+# Also how a restart asked from the launcher comes back.
+Restart=always
+RestartSec=2
+# The server stops its own engine.
+KillMode=mixed
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -6,6 +6,7 @@
 //! forzamp-server serve <engine args>     the same, as the engine's agent re-executes it
 //! forzamp-server admin <command> …       the owner CLI (SERVER.md §10)
 //! forzamp-server check [flags] [--json]  local binds and UPnP (SERVER.md §10)
+//! forzamp-server config [key=value …]    shows or changes server.toml (SERVER.md §10)
 //! forzamp-server gamedata build …        game data from an install (SERVER.md §4.3)
 //! forzamp-server --version
 //! ```

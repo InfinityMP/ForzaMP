@@ -29,6 +29,7 @@ pub mod announce;
 pub mod backup;
 pub mod check;
 pub mod cli;
+pub mod config;
 pub mod data;
 pub mod engine;
 pub mod game;

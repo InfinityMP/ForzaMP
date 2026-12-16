@@ -1,0 +1,16 @@
+# Only what the server image is built from (deploy/docker/Dockerfile).
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!LICENSE
+!NOTICE
+!engine/
+!gamedata/
+!server/
+!tests/
+!deploy/docker/entrypoint.sh
+**/target/
+**/.env*
+**/*.key
+**/*.sqlite*
