@@ -72,7 +72,7 @@ public static class PinVault
         }
     }
 
-    private static unsafe byte[]? Crypt(byte[] data, bool protect, byte[] entropyBytes)
+    internal static unsafe byte[]? Crypt(byte[] data, bool protect, byte[] entropyBytes)
     {
         fixed (byte* input = data)
         fixed (byte* entropy = entropyBytes)

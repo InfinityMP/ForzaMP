@@ -226,6 +226,13 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
         {
             req.Content = new StringContent(JsonSerializer.Serialize(json), Encoding.UTF8, "application/json");
         }
+        return await ExchangeAsync(http, req, timeout, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>Sends a request and reads its JSON answer, whatever its status; network trouble is an <see cref="ApiException"/>.</summary>
+    internal static async Task<(HttpStatusCode Status, JsonElement? Body, HttpResponseHeaders Headers)> ExchangeAsync(
+        HttpClient http, HttpRequestMessage req, TimeSpan timeout, CancellationToken cancel)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(timeout);
         try
@@ -636,7 +643,7 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
         }
     }
 
-    private static string Since(string path, long? since) => since is { } c ? $"{path}?since={c.ToString(CultureInfo.InvariantCulture)}" : path;
+    internal static string Since(string path, long? since) => since is { } c ? $"{path}?since={c.ToString(CultureInfo.InvariantCulture)}" : path;
 
     private static DateTimeOffset Time(JsonElement? e) => DateTimeOffset.FromUnixTimeSeconds(Math.Clamp(e.Long() ?? 0, 0, 253_402_300_799));
 
@@ -646,7 +653,11 @@ internal sealed class SeatApi(HttpClient http, string baseUrl, string userAgent,
     /// </summary>
     public async Task<FriendList> FriendsAsync(string token, long? since, CancellationToken cancel)
     {
-        var v = await FriendlyAsync(HttpMethod.Get, Since("/seat/v1/friends", since), null, token, PollTimeout, cancel, scoped: Game is not null).ConfigureAwait(false);
+        return ParseFriends(await FriendlyAsync(HttpMethod.Get, Since("/seat/v1/friends", since), null, token, PollTimeout, cancel, scoped: Game is not null).ConfigureAwait(false));
+    }
+
+    internal static FriendList ParseFriends(JsonElement? v)
+    {
         if (v.At("cursor").Long() is not { } cursor || v.At("friends") is not { ValueKind: JsonValueKind.Array } friends
             || v.At("incoming") is not { ValueKind: JsonValueKind.Array } incoming || v.At("outgoing") is not { ValueKind: JsonValueKind.Array } outgoing)
         {

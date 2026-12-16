@@ -129,6 +129,14 @@ public static class Strings
 
     // ---- seat API -------------------------------------------------------------------------
     public static string Unreachable => T("core.unreachable");
+    public static string SignInAgain => T("core.sign_in_again");
+    public static string GamertagRule => T("core.gamertag_rule");
+    public static string GamertagTaken => T("core.gamertag_taken");
+    public static string SignInCancelled => T("core.sign_in_cancelled");
+    public static string SignInExpired => T("core.sign_in_expired");
+    public static string DiscordUnreachable => T("core.discord_unreachable");
+    public static string DiscordHasGamertag(string name) => F("core.discord_has_gamertag", ("name", name));
+    public static string GamertagWait(long seconds) => F("core.gamertag_wait", ("n", Math.Max(1, (seconds + 59) / 60).ToString(CultureInfo.InvariantCulture)));
     public static string WrongPin => T("core.wrong_pin");
     public static string NotRegistered => T("core.not_registered");
     public static string NoConsent => T("core.no_consent");
