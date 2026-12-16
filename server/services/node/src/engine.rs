@@ -22,6 +22,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 
+/// Between one lobby's announces on the server's own machine. The engine learns of a player who was just given
+/// a seat from an announce's answer, so the player's connection waits up to this long.
+pub const ANNOUNCE_SECONDS: u32 = 1;
+
 /// What the agent child is started with.
 #[derive(Clone, Debug)]
 pub struct EngineArgs {

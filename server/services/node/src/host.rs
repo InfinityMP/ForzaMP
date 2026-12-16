@@ -556,7 +556,7 @@ async fn serve(
         server_url: format!("http://127.0.0.1:{port}"),
         vm_id: crate::engine::VM_ID.into(),
         any_http: false,
-        announce_seconds: None,
+        announce_seconds: Some(crate::engine::ANNOUNCE_SECONDS),
         key_file: folder.key("agent.key"),
         bind: SocketAddr::new(bind.ip(), port).to_string(),
         control: folder.engine_socket(),

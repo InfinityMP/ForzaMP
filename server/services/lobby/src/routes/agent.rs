@@ -395,7 +395,8 @@ pub(super) async fn announce(
         .hub()
         .agent_announce(&call.host.as_ref(), &id, &h, &app.0.keys.grant, now)
         .map_err(refuse)?;
-    tracing::info!(vm_id = %call.host.vm_id, lobby = %id, players = answer.lobby.players,
+    // every second or two per lobby: too many for the log of a running server
+    tracing::debug!(vm_id = %call.host.vm_id, lobby = %id, players = answer.lobby.players,
         punch_count = answer.punches.len(), "official lobby announced");
     Ok(private_json(StatusCode::OK, &answer))
 }
