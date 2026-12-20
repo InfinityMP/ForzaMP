@@ -10,6 +10,7 @@
    POST /local/v1/seat for the game session. WinHTTP, loaded on first use as net.c loads it; no proxy, short
    timeouts. Nothing here signs, hashes or pins anything. */
 #include "forzamp.h"
+#include "online/online.h"
 #include "../core/logging.h"
 #include "../core/support.h"
 #include <winhttp.h>
@@ -205,6 +206,9 @@ unsigned fi_lapi_send(const wchar_t *method, const wchar_t *path, const char *bo
     DWORD status = 0, status_size = sizeof(status);
     size_t used = 0;
     int whole = 1;
+    /* Infinity Launcher's start (online/online.h, docs/contracts/MOD_ONLINE.md 4): no launcher to ask, the hook's own online
+       session answers these routes in-process, with the same JSON */
+    if (fi_online_active()) return fi_online_local(method, path, body, body_size, out, cap, size);
     *size = 0;
     if (cap) out[0] = 0;
     if (!lapi_port || !cap || body_size > 0xffffu || !lapi_load_winhttp()) return 0;

@@ -12,7 +12,16 @@
 /* 4.0: lapi.c reads data\forzamp\forzamp.toml; these starts have none (no launcher session file) */
 int fi_lapi_load(const wchar_t *root) {
     (void)root;
-    return 0;
+    return GetEnvironmentVariableW(L"CFG_TEST_TOML", 0, 0) != 0; /* tests/cfg_test.py: "a forzamp.toml is there" */
+}
+/* Infinity Launcher's start (online/online_ini.c, tests/online_ini_test.py): CFG_TEST_ONLINE=ok a good online.ini,
+   =bad INFINITY_LAUNCHER=1 with a bad one, unset none */
+int fi_online_load(const wchar_t *root, const char **why) {
+    wchar_t mode[8];
+    DWORD n = GetEnvironmentVariableW(L"CFG_TEST_ONLINE", mode, 8);
+    (void)root;
+    *why = n == 3 && !wcscmp(mode, L"bad") ? "online.ini has no pin" : "";
+    return n == 2 && !wcscmp(mode, L"ok");
 }
 
 static char logged[8192];

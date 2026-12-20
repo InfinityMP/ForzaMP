@@ -27,6 +27,7 @@
 #include "overlay_host.h"
 #include "freeroam/session_ready.h"
 #include "game_state.h"
+#include "online/online.h"
 #include "../core/logging.h"
 #include "../core/support.h"
 #include "../core/sha256.h"
@@ -709,148 +710,7 @@ typedef struct {
    member by member, so a key is only ever matched where a key stands, never inside a value. The
    signature is checked over the raw bytes before anything but `kid` is read. */
 
-typedef struct {
-    const char *at, *end;
-} LaunchJson;
-
-static void json_space(LaunchJson *j) {
-    while (j->at < j->end && (*j->at == ' ' || *j->at == '\t' || *j->at == '\r' || *j->at == '\n')) {
-        ++j->at;
-    }
-}
-
-/* Past one string (at its opening quote): 1, or 0 when it does not end. */
-static int json_skip_string(LaunchJson *j) {
-    for (++j->at; j->at < j->end; ++j->at) {
-        if (*j->at == '\\') {
-            ++j->at;
-        } else if (*j->at == '"') {
-            ++j->at;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Past one value of any kind (nested objects and arrays by depth): 1, or 0 when malformed. */
-static int json_skip_value(LaunchJson *j) {
-    int depth = 0;
-    json_space(j);
-    do {
-        if (j->at >= j->end) {
-            return 0;
-        }
-        char c = *j->at;
-        if (c == '"') {
-            if (!json_skip_string(j)) {
-                return 0;
-            }
-        } else if (c == '{' || c == '[') {
-            ++depth;
-            ++j->at;
-        } else if (c == '}' || c == ']') {
-            if (--depth < 0) {
-                return 0;
-            }
-            ++j->at;
-        } else {
-            /* a number or a literal; inside a nested value also a separator or a space */
-            const char *start = j->at;
-            while (j->at < j->end && *j->at != ',' && *j->at != '}' && *j->at != ']' && *j->at != '"' &&
-                   *j->at != '{' && *j->at != '[' && *j->at != ' ' && *j->at != '\t' && *j->at != '\r' &&
-                   *j->at != '\n') {
-                ++j->at;
-            }
-            if (j->at == start) {
-                if (depth == 0) {
-                    return 0;
-                }
-                ++j->at;
-            }
-        }
-    } while (depth > 0);
-    return 1;
-}
-
-/* The value of member `key` of the object `json` (`size` bytes): its first byte in `*value`
-   and its extent in `*value_end` (a string: from the quote after the opening one to the closing
-   one). 1 found, 0 absent or malformed. */
-static int json_member(const char *json, size_t size, const char *key, const char **value, const char **value_end) {
-    LaunchJson j = {json, json + size};
-    size_t key_size = text_length(key);
-    json_space(&j);
-    if (j.at >= j.end || *j.at++ != '{') {
-        return 0;
-    }
-    for (;;) {
-        json_space(&j);
-        if (j.at < j.end && *j.at == '}') {
-            return 0;
-        }
-        if (j.at >= j.end || *j.at != '"') {
-            return 0;
-        }
-        const char *name = j.at + 1;
-        if (!json_skip_string(&j)) {
-            return 0;
-        }
-        size_t name_size = (size_t)(j.at - 1 - name);
-        json_space(&j);
-        if (j.at >= j.end || *j.at++ != ':') {
-            return 0;
-        }
-        json_space(&j);
-        const char *start = j.at;
-        if (!json_skip_value(&j)) {
-            return 0;
-        }
-        if (name_size == key_size && memory_equal(name, key, key_size)) {
-            *value = start;
-            *value_end = j.at;
-            return 1;
-        }
-        json_space(&j);
-        if (j.at < j.end && *j.at == ',') {
-            ++j.at;
-            continue;
-        }
-        return 0;
-    }
-}
-
-/* A string member without escapes (every claim this hook reads is plain ASCII or UTF-8 without
-   quotes): its bytes in `*text`, its length in `*size`. */
-static int json_text(const char *json, size_t size, const char *key, const char **text, size_t *length) {
-    const char *value, *end;
-    if (!json_member(json, size, key, &value, &end) || end - value < 2 || *value != '"' || end[-1] != '"') {
-        return 0;
-    }
-    for (const char *p = value + 1; p < end - 1; ++p) {
-        if (*p == '\\' || (unsigned char)*p < 0x20) {
-            return 0;
-        }
-    }
-    *text = value + 1;
-    *length = (size_t)(end - value - 2);
-    return 1;
-}
-
-/* An unsigned integer member (JSON number, digits only, below 2^64; the tickets, and 4.0's lobby intent seq). */
-static int json_u64(const char *json, size_t size, const char *key, unsigned long long *out) {
-    const char *value, *end;
-    unsigned long long n = 0;
-    if (!json_member(json, size, key, &value, &end) || value == end) {
-        return 0;
-    }
-    for (const char *p = value; p < end; ++p) {
-        if (*p < '0' || *p > '9' || n > (~0ull - (unsigned)(*p - '0')) / 10) {
-            return 0;
-        }
-        n = n * 10 + (unsigned)(*p - '0');
-    }
-    *out = n;
-    return 1;
-}
+#include "json_read.h" /* json_member, json_text, json_u64 */
 
 static int launch_starts(const char *text, size_t size, const char *prefix) {
     size_t n = text_length(prefix);
@@ -1540,6 +1400,11 @@ static int launch_v4_handshake(void) {
             }
             fi_udp_zero(launch_v4_answer, sizeof(launch_v4_answer));
             launch_dev_game[0] = 0;
+            if (wait && status == 200 && fi_online_active()) {
+                /* Infinity Launcher's start waits up to 20 s for the seat (account.c); still queued after it */
+                why = "the server is full: still in its queue when the game asked who plays (offline this session; start the "
+                      "game again to queue again)";
+            }
             launch_log("4.0 REFUSED: ", 0, 0, why);
             if (message[0]) launch_log("4.0: the launcher says: ", 0, 0, message);
             launch_log("4.0: offline this session (HTTP status ", 1, status, ").");
@@ -1967,6 +1832,7 @@ static void launch_dev_session(void) {
 void fi_launch_relaunch(unsigned reason) {
     if (fi_launch_suspended()) return;
     launch_log("4.0: the game must start again (reason ", 1, reason, "); no launcher pipe to ask: exit code 0x46490001.");
+    fi_online_end(); /* Infinity Launcher's start: the server session ends with the process (MOD_ONLINE.md 3.8) */
     ExitProcess(LAUNCH_EXIT_RELAUNCH);
 }
 

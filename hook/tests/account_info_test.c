@@ -50,6 +50,10 @@ const AzimuthOffsets *azimuth_offsets(const unsigned char *base) {
 }
 void azimuth_expansions_granted(void) {
 }
+/* not an Infinity Launcher start (online/online_session.c) */
+int fi_online_active(void) {
+    return 0;
+}
 void fi_game_callback_from(const char *where) {
     (void)where;
 }

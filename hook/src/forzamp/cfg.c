@@ -22,6 +22,7 @@
    before it unchanged. Only values that differ from the defaults are written. That INI is then
    not read again (it is not changed or removed). ExtraOptions' keys in it are never copied. */
 #include "forzamp.h"
+#include "online/online.h"
 #include "../core/logging.h"
 #include "../core/support.h"
 
@@ -950,6 +951,28 @@ static void cfg_launch(void) {
     SetLastError(0);
     DWORD n = GetEnvironmentVariableW(L"FI_LAUNCH", value, ARRAY_COUNT(value));
     if (!n && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+        /* Infinity Launcher (docs/contracts/MOD_ONLINE.md 1): INFINITY_LAUNCHER=1 and its settings file
+           (<Azimuth>\data\forzamp\online.ini): online only through the hook's own seat session (online/), whose answers
+           launch.c reads as it reads the ForzaMP launcher's. Before forzamp.toml: one left in the folder is not this start's. */
+        const char *why = "";
+        if (cfg_root[0] && fi_online_load(cfg_root, &why)) {
+            cfg_values.launch = FI_LAUNCH_PROTOCOL;
+            cfg_values.launch_dev = FI_SEAT_V4;
+            cfg_values.net_mode = FI_NET_PROXY;
+            cfg_note("CFG: started by Infinity Launcher (INFINITY_LAUNCHER=1, data\\forzamp\\online.ini): online only through "
+                     "the hook's own seat session, whatever [hook] NetMode and Server say.\r\n");
+            return;
+        }
+        if (why[0]) {
+            /* fail closed: Infinity Launcher started the game, so a forzamp.toml or [hook] Server left in the folder is
+               not this start's; offline, as a launch link this hook cannot use */
+            cfg_values.launch = FI_LAUNCH_MALFORMED;
+            cfg_values.net_mode = FI_NET_OFF;
+            cfg_note("CFG: INFINITY_LAUNCHER=1, but ");
+            cfg_note(why);
+            cfg_note(": offline this session.\r\n");
+            return;
+        }
         /* 4.0 (docs/HOOK.md 3.1 of the ForzaMP launcher): no FI_LAUNCH, and the launcher's session file
            (<Azimuth>\data\forzamp\forzamp.toml) names its local API: online only through its seat answer. */
         if (cfg_root[0] && fi_lapi_load(cfg_root)) {

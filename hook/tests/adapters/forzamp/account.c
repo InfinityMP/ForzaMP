@@ -47,3 +47,14 @@ int fi_test_account_apply(const wchar_t *directory) {
 void fi_test_account_xuid(const char *xuid) {
     utf8_to_wide(xuid, account_xuid, ARRAY_COUNT(account_xuid));
 }
+/* tests/online_flow_test.c: the game's first identity request as the LocalUser getters make it (account_wait): armed before
+   the launch starts, as account_apply_launch does; Fh2TestAccountWait answers how long it waited, in ms. */
+__declspec(dllexport) void Fh2TestAccountArm(void) {
+    account_sleep = Sleep;
+    InterlockedExchange(&account_ready, 0);
+}
+__declspec(dllexport) unsigned Fh2TestAccountWait(void) {
+    ULONGLONG at = GetTickCount64();
+    account_wait();
+    return (unsigned)(GetTickCount64() - at);
+}

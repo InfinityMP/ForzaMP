@@ -96,6 +96,10 @@ SOURCES = [
     "src/games/fh2/expansions.c",
     # the ForzaMP launcher's local API client
     "src/forzamp/lapi.c",
+    # Infinity Launcher's start: the hook's own online session (docs/contracts/MOD_ONLINE.md)
+    "src/forzamp/online/online_ini.c",
+    "src/forzamp/online/online_http.c",
+    "src/forzamp/online/online_session.c",
     "src/forzamp/rta.c",  # W7 (FH3): the fake RTA websocket
     "src/forzamp/qos_echo.c",  # W7 (FH3): the QoS echo on 127.0.0.1:3075
     # src/games: each game's ops (games/game_ops.h), paired with its profile row by the registry

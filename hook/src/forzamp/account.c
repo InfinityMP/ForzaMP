@@ -4,10 +4,14 @@
    hook (OD-73). */
 #include "forzamp.h"
 #include "offsets.h"
+#include "online/online.h"
 #include "../core/logging.h"
 #include "../core/support.h"
 
 #define ACCOUNT_LAUNCH_WAIT_MS 5000u
+/* Infinity Launcher's start (MOD_ONLINE.md 3): the hook signs in from nothing (WinHTTP, the Identity Provider's presence and
+   token, the session's create, each a new TLS connection), so the game's first identity request waits longer for the seat */
+#define ACCOUNT_ONLINE_WAIT_MS 20000u
 
 typedef HRESULT (*AccountGetterFn)(void *, void **);
 typedef HRESULT (*AccountHstringCreateFn)(const wchar_t *, unsigned, void **);
@@ -193,8 +197,14 @@ static void account_wait(void) {
     /* a launcher start waits for the pipe handshake only (launch.c, at most 5 s): then the session
        is offline for good (an identity read now cannot change later), unless it went online in
        that same moment */
-    unsigned limit = ACCOUNT_LAUNCH_WAIT_MS; /* only a launcher start clears account_ready */
-    for (unsigned waited = 0; !account_ready; waited += 20) {
+    /* only a launcher start clears account_ready; the ForzaMP launcher's forzamp.toml start waits 5 s as before */
+    int online = fi_online_active();
+    unsigned limit = online ? ACCOUNT_ONLINE_WAIT_MS : ACCOUNT_LAUNCH_WAIT_MS;
+    unsigned long long began = GetTickCount64();
+    for (unsigned counted = 0; !account_ready; counted += 20) {
+        /* Infinity's 20 s by the clock (a 20 ms sleep takes ~31 ms at the default timer resolution); the forzamp.toml start
+           counts its sleeps as before */
+        unsigned waited = online ? (unsigned)(GetTickCount64() - began) : counted;
         if (waited >= limit) {
             if (fi_launch_late() || waited >= limit + ACCOUNT_LAUNCH_WAIT_MS) {
                 InterlockedExchange(&account_ready, 1);
