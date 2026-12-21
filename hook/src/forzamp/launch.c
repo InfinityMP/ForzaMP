@@ -1928,12 +1928,15 @@ static DWORD WINAPI launch_v4_overlay_thread(void *unused) {
         launch_log("4.0: the overlay DLL has no fi_overlay_start.", 0, 0, "");
         return 0;
     }
+    /* lapi_send: on Infinity Launcher's start (port 0, no token) the overlay asks this hook's own answers in-process */
     LaunchOverlayHostV4 host = {{LAUNCH_OVERLAY_ABI, (unsigned)sizeof(LaunchOverlayHostV4), L"", 0, launch_v4_overlay_log, LAUNCH_OVERLAY_V4, 0},
-                                port, 0, token};
+                                port, 0, token, fi_lapi_send};
     int result = start(&host.base);
     fi_udp_zero(token, sizeof(token)); /* the overlay copied it */
     if (result == 0) InterlockedExchangePointer((void *volatile *)&launch_overlay_module, dll);
-    launch_log(result == 0 ? "4.0: overlay started: the launcher's toasts are drawn in the game (GET /local/v1/toasts)."
+    launch_log(result == 0 ? (port ? "4.0: overlay started: the launcher's toasts are drawn in the game (GET /local/v1/toasts)."
+                                   : "4.0: overlay started: the hook's own lobby, invites and toasts are drawn in the game "
+                                     "(in-process).")
                            : "4.0: fi_overlay_start refused (",
                result != 0, (unsigned long long)(long long)result,
                result == 0 ? "" : "): not the 4.0 overlay? The launcher's own window shows its toasts.");

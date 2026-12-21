@@ -34,5 +34,6 @@ static const FiGamePatch fi_fh2_azimuth_save[] = {
      .launcher_captures = 1u << FI_CAPTURE_FREE_ROAM | 1u << FI_CAPTURE_WATCH | 1u << FI_CAPTURE_PARTS |                       \
                           1u << FI_CAPTURE_WATCH_PER_CAR | 1u << FI_CAPTURE_FOLLOW_MOVE,                            \
      .hoppers = {L"freeroam_qos", L"carmeet_qos", L"roadtrip_qos"},                                                     \
-     .eo_log_name = L"FH2_ExtraOptions.log"}
+     .eo_log_name = L"FH2_ExtraOptions.log", .display_name = "Forza Horizon 2",                                          \
+     .invite_lobbies = FI_LOBBY_OPEN | FI_LOBBY_PRIVATE}
 #endif

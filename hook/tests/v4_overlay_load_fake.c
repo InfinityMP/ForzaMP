@@ -16,6 +16,7 @@ typedef struct {
     void *livery_sync;
     uint32_t lapi_port, reserved;
     const char *lapi_token;
+    unsigned (*lapi_send)(const wchar_t *, const wchar_t *, const char *, size_t, char *, size_t, size_t *); /* size 72 */
 } Host;
 
 __declspec(dllexport) int32_t fi_overlay_start(const Host *host) {
@@ -27,9 +28,10 @@ __declspec(dllexport) int32_t fi_overlay_start(const Host *host) {
     wcscpy(slash + 1, L"overlay-host.txt");
     FILE *f = _wfopen(path, L"w");
     if (f) {
-        fprintf(f, "abi=%u\nsize=%u\nflags=%u\npipe_len=%u\nport=%u\ntoken=%s\nlog=%d\n", host->abi, host->size, host->flags,
+        fprintf(f, "abi=%u\nsize=%u\nflags=%u\npipe_len=%u\nport=%u\ntoken=%s\nlog=%d\nsend=%d\n", host->abi, host->size, host->flags,
                 host->ui_pipe ? (unsigned)wcslen(host->ui_pipe) : 9999u, host->size >= 64 ? host->lapi_port : 0,
-                host->size >= 64 && host->lapi_token ? host->lapi_token : "", host->log != 0);
+                host->size >= 64 && host->lapi_token ? host->lapi_token : "", host->log != 0,
+                host->size >= 72 && host->lapi_send != 0);
         fclose(f);
     }
     if (host->log) host->log("fake overlay: started by the hook");

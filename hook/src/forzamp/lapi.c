@@ -177,6 +177,13 @@ int fi_lapi_overlay(wchar_t *path, size_t path_cap, unsigned *port, char *token,
     static wchar_t folder[PATH_CAPACITY]; /* the loader's thread only; no stack probe in a build without the CRT */
     *port = 0;
     if (token_cap) token[0] = 0;
+    /* Infinity Launcher's start (docs/contracts/MOD_OVERLAY.md 2): no local API to reach over TCP; the overlay asks this hook
+       in-process (its host's lapi_send), so it gets no port and no token */
+    if (fi_online_active()) {
+        const wchar_t *root = fi_online_root();
+        return root[0] && path_cap >= PATH_CAPACITY && path_join(folder, root, L"data\\forzamp") &&
+               path_join(path, folder, L"forzamp-overlay.dll");
+    }
     if (!lapi_port || !lapi_root[0] || path_cap < PATH_CAPACITY || !path_join(folder, lapi_root, L"data\\forzamp") ||
         !path_join(path, folder, L"forzamp-overlay.dll")) {
         return 0;

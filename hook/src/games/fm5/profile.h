@@ -113,5 +113,6 @@ static const FiReadyTerm fi_fm5_screen_terms[] = {
      .azimuth_save_patch_count = sizeof(fi_fm5_azimuth_save) / sizeof(fi_fm5_azimuth_save[0]),                               \
      .launcher_captures = 1u << FI_CAPTURE_SESSION_READY,                                                                    \
      .hoppers = {L"freeroam_qos", L"carmeet_qos", L"roadtrip_qos"} /* FH2 copy */,                                     \
-     .eo_log_name = L"FM5_ExtraOptions.log"}
+     .eo_log_name = L"FM5_ExtraOptions.log", .display_name = "Forza Motorsport 5",            \
+     .invite_lobbies = FI_LOBBY_PRIVATE}
 #endif

@@ -329,6 +329,13 @@ int SelfTest() {
     if (h.progress > 0.09f) return Fail("a hitch never completes a hold");
     h.Update("b", false, 0.2f);
     if (h.progress != 0) return Fail("letting go drains");
+    // the hook's own toasts (Infinity Launcher's start): the top invite's decline hold, X (F7), with its words
+    if (a.suppress_x || a.suppress_f7 || !a.words.to_decline.empty()) return Fail("a launcher answer offers no decline hold");
+    const char *hook = R"({"seq":3,"toasts":[],"suppress":["y","f6","x","f7"],"text":{"hold":"Hold","toAccept":"to accept","toDecline":"to decline"}})";
+    Answer c;
+    if (!ParseAnswer(hook, std::strlen(hook), c) || !c.suppress_y || !c.suppress_f6 || !c.suppress_x || !c.suppress_f7 ||
+        c.words.to_decline != "to decline")
+        return Fail("the decline hold's suppress keys and words");
     std::printf("selftest ok\n");
     return 0;
 }

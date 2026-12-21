@@ -718,6 +718,15 @@ void SendShow() {
 
 void SetFocus(const std::string &id, Area area);
 
+// The view lists the entry `key` (the hook's own view, on Infinity Launcher's start, has no Friends pane).
+bool HasEntry(const std::string &key) {
+    const auto view = View();
+    if (!view) return false;
+    for (const OverlayEntry &e : view->entries)
+        if (e.key == key) return true;
+    return false;
+}
+
 void SelectEntry(const std::string &key) {
     if (key == g_ui.entry) return;
     g_ui.entry = key;
@@ -979,7 +988,7 @@ void HandleNav(Nav nav) {
         return;
     case Nav::Y:
         if (cur && cur->on_y) { cur->on_y(); return; }
-        if (!g_ui.modal.open && !ColumnUp() && !(g_ui.entry == "friends" && InPane())) { // Y: Friends
+        if (!g_ui.modal.open && !ColumnUp() && !(g_ui.entry == "friends" && InPane()) && HasEntry("friends")) { // Y: Friends (when listed)
             SelectEntry("friends");
             FocusList();
         }
@@ -1443,6 +1452,7 @@ void DrawCard(const LobbyPlayer &pl, float x, float y) {
     TextFit(Weight::SemiBold, 28, cx - nw / 2, ty, p.text, pl.name, 220);
     AddStop(id, x, y, x + 250, y + 280, kPane, [name = pl.name, you = pl.you] {
         if (you) return; // nothing to do to yourself here
+        if (!HasEntry("friends")) return; // a view without the Friends pane (the hook's own) offers no gamercard
         OpenColumn(Column::Card, name, false); // their gamercard
     });
 }
@@ -2623,6 +2633,8 @@ extern "C" __declspec(dllexport) int32_t fi_overlay_v4_open(uint32_t kind, const
     if (kind == FI_OVERLAY_V4_INVITE) {
         request.column = Column::Invite;
     } else if (kind == FI_OVERLAY_V4_GAMERCARD) {
+        // the hook's own view (Infinity Launcher's start) has no Friends pane and nothing for a gamercard: the game shows its own
+        if (!HasEntry("friends")) return 0;
         std::string name;
         size_t n = 0;
         if (gamertag) {
@@ -2671,7 +2683,11 @@ extern "C" __declspec(dllexport) uint32_t fi_overlay_player_state(uint64_t xuid)
     using namespace fi;
     if (InPassthrough() || !g_available.load()) return FI_PLAYER_UNKNOWN;
     const auto view = View();
-    return view ? v4::SeePlayer(*view, xuid).state : FI_PLAYER_UNKNOWN;
+    if (!view) return FI_PLAYER_UNKNOWN;
+    // a view that offers no player action at all (the hook's own: no Friends pane, no Report) adds no item to the game's popup,
+    // so the game never waits on an action nobody answers
+    if (!HasEntry("friends") && !view->report.present) return FI_PLAYER_OWN;
+    return v4::SeePlayer(*view, xuid).state;
 }
 
 // One of its items: the launcher's own overlay action for it (the gamercard column's), sent by the action thread. Its id, or 0 when it

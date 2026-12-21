@@ -211,7 +211,14 @@ typedef struct {
     /* W11: the log ExtraOptions writes for this game next to azimuth.exe (eo_detect.c's "installed but not active" says
        to read it). */
     const wchar_t *eo_log_name;
+    /* The in-game overlay of an Infinity Launcher start (docs/contracts/MOD_OVERLAY.md, the C# InviteRules): the game's name as
+       the page and the toasts write it, and the lobby kinds (FI_LOBBY_*) a player can invite friends into. A game with
+       FI_LOBBY_PRIVATE has private lobbies: the page offers Join with a PIN and shows a private lobby's PIN. */
+    const char *display_name;
+    unsigned invite_lobbies;
 } FiGameProfile;
+#define FI_LOBBY_OPEN 1u
+#define FI_LOBBY_PRIVATE 2u
 
 #include "../games/registry.h"
 

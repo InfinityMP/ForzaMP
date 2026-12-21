@@ -11,6 +11,7 @@
    Every HTTP call is off the game's threads. No hook lock is held across a call out of the hook. Nothing logged holds a
    secret, a token, a key or an address; the server's codes are logged as bare upper-case codes only. */
 #include "online.h"
+#include "online_internal.h"
 #include "../forzamp.h"
 #include "../json_read.h"
 #include "../../core/logging.h"
@@ -29,14 +30,7 @@
 #define ON_STATE_FRESH_MS 30000ull /* GameStates.Stale */
 #define ON_ACTIVITY_GAP_MS 2000ull /* SeatSession.ActivityMinGap */
 
-enum { ON_OK, ON_GONE, ON_REFUSED, ON_TRANSIENT, ON_BUSY, ON_SIGNED_OUT, ON_LIMITED, ON_GAME, ON_LAPSED, ON_QUEUED };
-
-typedef struct {
-    int kind;
-    unsigned seconds;
-    char code[48];
-    const char *message; /* static ASCII text without quotes */
-} OnFailure;
+/* the failure kinds and OnFailure: online_internal.h */
 
 /* -------------------------------------------------------------------------------------------- state */
 static SRWLOCK on_lock = SRWLOCK_INIT;
@@ -663,7 +657,9 @@ static void on_create(void) {
             on_refuse("This game has no id for the server.");
             return;
         }
+        AcquireSRWLockExclusive(&on_lock); /* fi_on_game reads it from other threads */
         on_copy(on_game, sizeof(on_game), id, n);
+        ReleaseSRWLockExclusive(&on_lock);
     }
     for (int fresh = 0; fresh < 2; ++fresh) {
         if (!on_identity(fresh, &f)) goto failed_no_status;
@@ -1036,6 +1032,11 @@ static DWORD WINAPI on_session_thread(void *unused) {
 
 /* -------------------------------------------------------------------------------------------- the lobby seat */
 static char on_roster_body[ON_BODY_MAX], on_roster_seat[ON_SEAT_MAX];
+/* on_seat_json's own buffers are static: the roster thread and fi_on_take_seat (the overlay's action threads) take turns */
+static SRWLOCK on_seat_json_lock = SRWLOCK_INIT;
+static char on_taken_seat[ON_SEAT_MAX];
+static unsigned long long on_seat_taken_at; /* under on_lock */
+#define ON_TAKEN_STANDS_MS 8000ull
 
 /* A LobbySeat (SEAT_API.md 15.4, SeatApi.ParseSeat) as LocalApi.SeatAsync writes it into `out`: its length, 0 when it is not
    that shape (or does not fit). */
@@ -1149,6 +1150,7 @@ static DWORD WINAPI on_roster_thread(void *unused) {
                 AcquireSRWLockExclusive(&on_lock);
                 if (!(on_s.have && on_s.seated) && on_seat[0]) fi_udp_zero(on_seat, sizeof(on_seat)); /* no seated session, no lobby seat */
                 ReleaseSRWLockExclusive(&on_lock);
+                fi_on_lobby_roster(0, 0);
             }
             on_nap(200);
             continue;
@@ -1170,10 +1172,13 @@ static DWORD WINAPI on_roster_thread(void *unused) {
             on_note_clock(on_roster_body, r.size);
             size_t seat_size = 0;
             const char *v = 0, *e = 0;
+            AcquireSRWLockExclusive(&on_seat_json_lock);
             if (on_true(on_roster_body, r.size, "inLobby") && json_member(on_roster_body, r.size, "seat", &v, &e) && v < e &&
                 *v == '{') {
                 seat_size = on_seat_json(v, (size_t)(e - v), on_roster_seat, sizeof(on_roster_seat));
             }
+            ReleaseSRWLockExclusive(&on_seat_json_lock);
+            fi_on_lobby_roster(on_roster_body, r.size); /* the overlay's lobby page (online_lobby.c) */
             {
                 const char *ev = 0, *ee = 0;
                 if (json_member(on_roster_body, r.size, "ended", &ev, &ee) && ev < ee && *ev == '{' &&
@@ -1185,8 +1190,13 @@ static DWORD WINAPI on_roster_thread(void *unused) {
             }
             fi_udp_zero(on_roster_body, sizeof(on_roster_body));
             AcquireSRWLockExclusive(&on_lock);
-            fi_udp_zero(on_seat, sizeof(on_seat)); /* the last seat's udpKey with it */
-            if (on_s.have && on_s.seated) memory_copy(on_seat, on_roster_seat, seat_size);
+            /* a seat taken from a join or an accept answer stands a few seconds against a roster read before it */
+            int taken = !seat_size && on_seat[0] && on_seat_taken_at && GetTickCount64() - on_seat_taken_at < ON_TAKEN_STANDS_MS;
+            if (!taken) {
+                fi_udp_zero(on_seat, sizeof(on_seat)); /* the last seat's udpKey with it */
+                if (on_s.have && on_s.seated) memory_copy(on_seat, on_roster_seat, seat_size);
+            }
+            if (seat_size) on_seat_taken_at = 0;
             ReleaseSRWLockExclusive(&on_lock);
             fi_udp_zero(on_roster_seat, sizeof(on_roster_seat));
             if ((seat_size != 0) != (last_seat == 1)) {
@@ -1223,6 +1233,136 @@ static DWORD WINAPI on_roster_thread(void *unused) {
         on_nap(wait * 1000u);
     }
     return 0;
+}
+
+/* -------------------------------------------------------------------------------------------- for the other online modules */
+int fi_on_presence(char *out, size_t cap) {
+    out[0] = 0;
+    AcquireSRWLockShared(&on_lock);
+    int ok = on_s.have && on_s.seated && on_presence[0] && !on_refused[0];
+    if (ok) on_copy(out, cap, on_presence, text_length(on_presence));
+    ReleaseSRWLockShared(&on_lock);
+    return ok && out[0];
+}
+
+void fi_on_presence_lost(const char *token) {
+    AcquireSRWLockExclusive(&on_lock);
+    if (token && token[0] && on_same(on_presence, token)) fi_udp_zero(on_presence, sizeof(on_presence));
+    ReleaseSRWLockExclusive(&on_lock);
+}
+
+unsigned fi_on_server_call(const wchar_t *method, const char *path, const char *bearer, const char *game, const char *body,
+                           unsigned timeout_ms, char *out, size_t cap, FiOnlineReply *reply) {
+    char own[20];
+    if (!game) {
+        fi_on_game(own, sizeof(own));
+        game = own;
+    }
+    return fi_online_http(&on_server, method, path, bearer, game[0] ? game : 0, body, body ? text_length(body) : 0, timeout_ms, out,
+                          cap, reply);
+}
+
+unsigned fi_on_idp_call(const wchar_t *method, const char *path, const char *body, unsigned timeout_ms, char *out, size_t cap,
+                        FiOnlineReply *reply) {
+    /* the caller's own copy of the presence (taken under on_lock, no lock held across the call), zeroed after it */
+    char *bearer = (char *)fi_on_work_new(ON_BEARER_MAX);
+    unsigned status = 0;
+    fi_udp_zero(reply, sizeof(*reply));
+    if (!bearer) return 0;
+    AcquireSRWLockShared(&on_lock);
+    on_copy(bearer, ON_BEARER_MAX, on_idp_presence, text_length(on_idp_presence));
+    ReleaseSRWLockShared(&on_lock);
+    if (bearer[0]) {
+        status = fi_online_http(&on_idp, method, path, bearer, 0, body, body ? text_length(body) : 0, timeout_ms, out, cap, reply);
+    }
+    fi_on_work_free(bearer, ON_BEARER_MAX);
+    return status;
+}
+
+void *fi_on_work_new(size_t n) {
+    return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n);
+}
+void fi_on_work_free(void *p, size_t n) {
+    if (!p) return;
+    fi_udp_zero(p, n);
+    HeapFree(GetProcessHeap(), 0, p);
+}
+
+void fi_on_fail(unsigned status, const char *body, size_t n, unsigned retry_after, OnFailure *f) {
+    on_fail(status, body, n, retry_after, f);
+}
+void fi_on_log(const char *a, const char *b, const char *c) {
+    on_log(a, b, c);
+}
+int fi_on_nap(unsigned ms) {
+    return on_nap(ms);
+}
+int fi_on_stopped(void) {
+    return on_stopped != 0;
+}
+int fi_on_seated(void) {
+    AcquireSRWLockShared(&on_lock);
+    int seated = on_s.have && on_s.seated && !on_refused[0];
+    ReleaseSRWLockShared(&on_lock);
+    return seated;
+}
+void fi_on_game(char *out, size_t cap) {
+    /* on_game is written once, under on_lock, by the session thread before its first session; the session's answer holds it too */
+    AcquireSRWLockShared(&on_lock);
+    if (on_s.have && on_s.game[0]) {
+        on_copy(out, cap, on_s.game, text_length(on_s.game));
+    } else {
+        on_copy(out, cap, on_game, text_length(on_game));
+    }
+    ReleaseSRWLockShared(&on_lock);
+}
+void fi_on_name(char *out, size_t cap) {
+    AcquireSRWLockShared(&on_lock);
+    on_copy(out, cap, on_s.have ? on_s.name : "", on_s.have ? text_length(on_s.name) : 0);
+    ReleaseSRWLockShared(&on_lock);
+}
+void fi_on_server_url(char *out, size_t cap) {
+    on_copy(out, cap, on_ini.server, text_length(on_ini.server));
+    for (size_t n = text_length(out); n && out[n - 1] == '/'; --n) out[n - 1] = 0;
+}
+void fi_on_server_host(char *out, size_t cap) {
+    const char *s = on_ini.server;
+    for (const char *p = s; *p; ++p) {
+        if (p[0] == ':' && p[1] == '/' && p[2] == '/') {
+            s = p + 3;
+            break;
+        }
+    }
+    size_t n = 0;
+    while (s[n] && s[n] != '/' && s[n] != ':' && s[n] != '?') ++n;
+    on_copy(out, cap, s, n);
+}
+unsigned long long fi_on_server_us(void) {
+    AcquireSRWLockShared(&on_lock);
+    long long offset = on_has_clock ? on_clock_us : 0;
+    ReleaseSRWLockShared(&on_lock);
+    return (unsigned long long)((long long)on_unix_us() + offset);
+}
+void fi_on_format_instant(unsigned long long us, char out[28]) {
+    on_format_instant(us, out);
+}
+int fi_on_take_seat(const char *seat, size_t n) {
+    size_t size = 0;
+    AcquireSRWLockExclusive(&on_seat_json_lock);
+    if (seat && n && *seat == '{') size = on_seat_json(seat, n, on_taken_seat, sizeof(on_taken_seat));
+    AcquireSRWLockExclusive(&on_lock);
+    if (size && on_s.have && on_s.seated) {
+        fi_udp_zero(on_seat, sizeof(on_seat));
+        memory_copy(on_seat, on_taken_seat, size);
+        on_seat_taken_at = GetTickCount64();
+    } else if (!seat) {
+        fi_udp_zero(on_seat, sizeof(on_seat));
+        on_seat_taken_at = 0;
+    }
+    ReleaseSRWLockExclusive(&on_lock);
+    fi_udp_zero(on_taken_seat, sizeof(on_taken_seat));
+    ReleaseSRWLockExclusive(&on_seat_json_lock);
+    return size != 0;
 }
 
 /* -------------------------------------------------------------------------------------------- the module */
@@ -1331,62 +1471,6 @@ static unsigned on_seat_answer(char *out, size_t cap, size_t *size) {
     return 200;
 }
 
-/* A query value of `name` as a decimal number: 1 found and valid, 0 absent, -1 not a number. */
-static int on_query_number(const char *query, const char *name, unsigned long long *value) {
-    size_t n = text_length(name);
-    for (const char *p = query; *p;) {
-        const char *end = p;
-        while (*end && *end != '&') ++end;
-        if ((size_t)(end - p) > n && memory_equal(p, name, n) && p[n] == '=') {
-            unsigned long long v = 0;
-            const char *d = p + n + 1;
-            if (d == end) return -1;
-            for (; d < end; ++d) {
-                if (*d < '0' || *d > '9' || v > 100000000000ull) return -1;
-                v = v * 10u + (unsigned)(*d - '0');
-            }
-            *value = v;
-            return 1;
-        }
-        p = *end ? end + 1 : end;
-    }
-    return 0;
-}
-
-/* GET /local/v1/lobby/intent?wait=S&seq=N (LobbyIntents.StateAsync): step 1 raises none, so seq stays 0. */
-static unsigned on_intent_answer(const char *query, char *out, size_t cap, size_t *size) {
-    unsigned long long wait = 0, seq = 0;
-    int has_wait = on_query_number(query, "wait", &wait), has_seq = on_query_number(query, "seq", &seq);
-    if (has_wait < 0) return on_state_answer(400, "invalid", "wait: seconds", out, cap, size);
-    if (has_seq < 0) return on_state_answer(400, "invalid", "seq: a number", out, cap, size);
-    if (wait && has_seq && seq == 0) on_nap((unsigned)(wait < 25u ? wait : 25u) * 1000u); /* nothing new: the same answer after */
-    return on_answer(200,
-                     "{\"seq\":0,\"action\":\"none\",\"via\":null,\"game\":null,\"lobbyId\":null,\"activity\":null,\"kind\":null,"
-                     "\"hostXuid\":null,\"deadline\":null,\"gameSession\":null}",
-                     out, cap, size);
-}
-
-/* POST /local/v1/lobby/moved (LobbyIntents.MovedRoute): no intent is open, so a well-formed answer is stale. */
-static unsigned on_moved_answer(const char *body, size_t n, char *out, size_t cap, size_t *size) {
-    static const char *const reasons[7] = {"started", "already", "manual", "in_event", "not_ready", "failed", "timeout"};
-    unsigned long long seq = 0;
-    const char *v = 0, *e = 0, *t = 0;
-    size_t reason_size = 0;
-    int ok = body && json_u64(body, n, "seq", &seq) && json_member(body, n, "ok", &v, &e) &&
-             ((e - v == 4 && memory_equal(v, "true", 4)) || (e - v == 5 && memory_equal(v, "false", 5))) &&
-             json_text(body, n, "reason", &t, &reason_size);
-    int known = 0;
-    for (unsigned i = 0; ok && i < 7; ++i) {
-        known |= reason_size == text_length(reasons[i]) && memory_equal(t, reasons[i], reason_size);
-    }
-    if (!ok || !known) {
-        return on_state_answer(400, "invalid",
-                               "seq (number), ok (bool), reason: started, already, manual, in_event, not_ready, failed or timeout",
-                               out, cap, size);
-    }
-    return on_answer(409, "{\"state\":\"stale\"}", out, cap, size);
-}
-
 /* POST /local/v1/game/state (GameStates.Post): the mode is kept for the activity report. */
 static unsigned on_game_state(const char *body, size_t n, char *out, size_t cap, size_t *size) {
     const char *game = 0, *mode = 0;
@@ -1447,13 +1531,16 @@ unsigned fi_online_local(const wchar_t *method, const wchar_t *path, const char 
         case 0:
             return on_seat_answer(out, cap, size);
         case 1:
-            return on_intent_answer(query, out, cap, size);
+            return fi_on_intent_answer(query, out, cap, size); /* online_lobby.c */
         case 2:
-            return on_moved_answer(body, body ? body_size : 0, out, cap, size);
+            return fi_on_moved_answer(body, body ? body_size : 0, out, cap, size);
         default:
             return on_game_state(body, body ? body_size : 0, out, cap, size);
         }
     }
-    /* the overlay, toasts, friends and instance routes (step 2) and anything else */
+    /* the overlay's view and toasts and their actions (online_overlay.c) */
+    unsigned status = 0;
+    if (fi_on_overlay_route(verb, route, query, body, body ? body_size : 0, out, cap, size, &status)) return status;
+    /* the friends and instance routes and anything else */
     return on_answer(404, "", out, cap, size);
 }

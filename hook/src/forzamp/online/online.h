@@ -26,6 +26,8 @@ const char *fi_online_ini_parse(const char *text, size_t size, FiOnlineIni *out)
    reads as MOD_ONLINE.md 2 says); the session then starts on its own thread. 0 otherwise, with `*why` "" when
    INFINITY_LAUNCHER is not 1, else what is wrong (static text, no value of the file). */
 int fi_online_load(const wchar_t *root, const char **why);
+/* The <root> fi_online_load took ("" before): the in-game overlay is loaded from its data\forzamp folder (lapi.c). */
+const wchar_t *fi_online_root(void);
 
 /* online_session.c: takes the settings (copied; the caller zeroes its own) and starts the session thread, once. */
 void fi_online_begin(const FiOnlineIni *ini);

@@ -8,8 +8,22 @@ No game is mapped. Cases:
   on the in-process seat answer (its sessionKey, its xuid); the answer carries the roster's lobbySeat; a seat the server moves
   reaches the in-process answer within 1.5 s; the token is renewed before it ends (PUT .../identity with a new token); a
   restart (new bootId) signs the presence in again and sends a fresh token at once; the game state's mode is reported
-  (PUT .../activity freeroam); lobby intent answers none, moved is stale, friends/toasts/overlay answer 404 at once, a wrong
-  method 405; fi_online_end deletes the session and the presence, and the seat answer is refused after;
+  (PUT .../activity freeroam); lobby intent answers none, moved is stale, friends 404, the toasts and the overlay's page 200 at
+  once (no seq of theirs asked), a wrong method 405; fi_online_end deletes the session and the presence, and the seat answer
+  is refused after;
+- overlay (docs/contracts/MOD_OVERLAY.md): the overlay's in-process routes against a server with lobbies, friends and invites:
+  the page out of a lobby (Join with a PIN, no Friends entry, no quit), the Invite column's friends and pills, the invite toast
+  (hold Y / X: suppress y f6 x f7) and the info toasts of an invitation into another game and on another server (none for the
+  Identity Provider's copy of this server's own); a bad PIN 400, an unknown one 202 then a warning notice, a good one 202: the seat in
+  the seat answer at once and a move intent (via pin, the lobby, private, a deadline) answered once (204, then 409); the page
+  in the private lobby (the PIN shown, the leader, Invite Friends enabled, the pills); a long poll held 3 s with nothing new; an
+  invite to a friend away from the server carried by the Identity Provider (the hex data names the invite), one whose carry
+  fails taken back (decline) and refused, a stranger 404, createLobby 400; the invite toasts hidden while the page is open; a
+  toasts long poll woken by a dismiss; the invite accepted (a move via invite), the leave (a leave intent); eight threads at
+  once all answered; joinPin, leaveLobby and invite answer 202 at once and run on a worker: a show is answered while a 4 s
+  invite send is in flight (the friend's pill sending, a second invite to them 409); an accept answered 503 keeps the invite
+  (and tells it), a decline answered 503 keeps it (409) and a second one declines it; an accept refused LOBBY_NOT_FOUND tells
+  that code's words and forgets the invite; a 65-character toast id 404; no PIN, token or key in the log;
 - queued-gone (identity "": the server is the IdP): the session waits in the queue (answer queued, position 2) then is seated;
   a heartbeat answered 401 ends it for good: the answer turns refused within 2.5 s and nothing more is asked of the server;
 - pin-wrong: the IdP refuses the device key: the answer is refused (409) and launch.c plays offline;
@@ -32,6 +46,14 @@ XUID = "2535400000000007"
 HOST = "2535400000000099"
 UDPKEY = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 LOBBY = str(uuid.UUID("0192f0c4-0000-7000-8000-0000000000dd"))
+LOBBY2 = str(uuid.UUID("0192f0c4-0000-7000-8000-0000000000e2"))  # the private lobby the PIN joins
+LOBBY3 = str(uuid.UUID("0192f0c4-0000-7000-8000-0000000000e3"))  # the lobby the invite is into
+LOBBY_PIN = "048291"
+FRIENDS = [{"name": "FriendIn", "state": "playing", "xuid": "2535400000000011", "playing": {"game": "fh2", "mode": "freeroam"}},
+           {"name": "FriendAway", "state": "online", "xuid": "2535400000000012"},
+           {"name": "FriendFail", "state": "online"},
+           {"name": "FriendOff", "state": "offline"},
+           {"name": "FriendSlow", "state": "online"}]  # the server takes 4 s to answer an invite to them
 VERBOSE = os.environ.get("ONLINE_FLOW_TEST_VERBOSE")
 
 
@@ -69,6 +91,16 @@ class Fake(http.server.ThreadingHTTPServer):
         self.tokens_asked = 0
         self.redirect_to = None    # every request answered 307 to this origin
         self.game_refused = False  # the create answers GAME_NOT_SERVED
+        self.overlay = False       # "overlay": the lobby the roster shows follows the PIN join, the accept and the leave
+        self.lobby = None          # None: no lobby; else {"lobbyId", "kind", "pin", "players", "grant"}
+        # inv-flaky: the accept answers 503, the first decline 503 too; inv-closed: the accept answers LOBBY_NOT_FOUND
+        self.invites = [{"inviteId": i, "from": f, "to": NAME, "lobbyId": LOBBY3, "lobbyKind": "open", "kind": "invite",
+                         "activity": "freeroam"} for i, f in (("inv-flaky", "InviterTwo"), ("inv-closed", "InviterThree"),
+                                                             ("inv-1", "InviterOne"))]
+        self.flaky_declines = 0
+        self.sent = []
+        self.invite_cursor = 1
+        self.idp_invites = []      # what GET /identity/v1/invites answers
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def bump(self, **changes):
@@ -141,6 +173,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     f".sig{len(s.tokens) + 1}"
             s.tokens.append(token)
             return self.answer(200, {"token": token})
+        if path == "/identity/v1/invites" and s.overlay:
+            if self.bearer() not in s.idp_presences:
+                return self.error(401, "PRESENCE_NOT_FOUND")
+            if method == "GET":
+                return self.answer(200, {"invites": s.idp_invites})
+            if (body or {}).get("to") == ["FriendFail"]:
+                return self.answer(500)  # the carry fails: the invite must be taken back
+            return self.answer(202, {"delivered": 1})
         if s.idp_only:
             return self.answer(404)
         # ---- the ForzaMP server
@@ -187,12 +227,104 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with s.lock:
                 if since is not None and int(since) == s.cursor:
                     s.lock.wait(timeout=25)
+                if s.overlay:
+                    l = s.lobby
+                    if not l:
+                        return self.answer(200, {"cursor": s.cursor, "inLobby": False, "serverTime": rfc3339()})
+                    roster = {"cursor": s.cursor, "inLobby": True, "lobbyId": l["lobbyId"], "kind": l["kind"],
+                              "activity": "freeroam", "capacity": 8, "leader": NAME if l["kind"] == "private" else None,
+                              "players": [{"gamertag": p, "xuid": XUID if p == NAME else "2535400000000011", "isYou": p == NAME,
+                                           "friendState": "friend"} for p in l["players"]],
+                              "seat": self.seat(l["lobbyId"], l["kind"], l["grant"]), "serverTime": rfc3339()}
+                    if l.get("pin"):
+                        roster["pin"] = l["pin"]
+                    return self.answer(200, roster)
                 seat = {"lobbyId": LOBBY, "game": "fh2", "kind": "open", "activity": "freeroam", "state": "seated",
                         "grantId": s.grant, "udpKey": UDPKEY, "udpEndpoint": "127.0.0.1:9", "hostXuid": HOST,
                         "expiresAt": None, "udpCandidates": ["127.0.0.1:10", "", "127.0.0.1:11"]}
                 return self.answer(200, {"cursor": s.cursor, "inLobby": True, "lobbyId": LOBBY, "kind": "open",
                                          "activity": "freeroam", "players": [], "seat": seat, "serverTime": rfc3339()})
+        if s.overlay and path.startswith("/seat/v1/"):
+            return self.overlay_routes(method, path, url, game, body)
         self.answer(404)
+
+    def seat(self, lobby, kind, grant):
+        return {"lobbyId": lobby, "game": "fh2", "kind": kind, "activity": "freeroam", "state": "reserved", "grantId": grant,
+                "udpKey": UDPKEY, "udpEndpoint": "127.0.0.1:9", "hostXuid": HOST, "expiresAt": int(time.time()) + 120,
+                "gameSession": None}
+
+    def overlay_routes(self, method, path, url, game, body):
+        """The lobby, friends and invites routes the overlay's answers use (LOBBY_API.md, SEAT_API.md), all on the presence."""
+        s = self.server
+        if s.seat_presences.get(self.bearer()) != s.boot:
+            return self.error(401, "PRESENCE_NOT_FOUND")
+        since = dict(urllib.parse.parse_qsl(url.query)).get("since")
+        if path == "/seat/v1/friends" and method == "GET":
+            if game != "fh2":
+                return self.error(400, "GAME_REQUIRED")
+            if since is not None:
+                time.sleep(25)  # nothing changes: the long poll is held
+            return self.answer(200, {"cursor": 7, "friends": FRIENDS})
+        if path == "/seat/v1/invites" and method == "GET":
+            if game != "fh2":  # another game's inbox (the info toasts)
+                incoming = [{"inviteId": "inv-fm5", "from": "OtherGamer", "to": NAME, "lobbyId": LOBBY3, "lobbyKind": "private",
+                             "kind": "invite", "activity": "private", "expiresAt": int(time.time()) + 100,
+                             "generatedAt": int(time.time())}] if game == "fm5" else []
+                return self.answer(200, {"cursor": 1, "incoming": incoming, "sent": [], "requests": [],
+                                         "generatedAt": int(time.time())})
+            with s.lock:
+                if since is not None and int(since) == s.invite_cursor:
+                    s.lock.wait(timeout=25)
+                now = int(time.time())
+                incoming = [dict(i, expiresAt=now + 100, generatedAt=now) for i in s.invites]
+                sent = [{"inviteId": f"sent-{n}", "from": NAME, "to": n, "lobbyId": LOBBY2, "lobbyKind": "private",
+                         "kind": "invite", "activity": "freeroam", "expiresAt": now + 100, "generatedAt": now} for n in s.sent]
+                return self.answer(200, {"cursor": s.invite_cursor, "incoming": incoming, "sent": sent, "requests": [],
+                                         "generatedAt": now})
+        if path == "/seat/v1/lobby/pin" and method == "POST":
+            if (body or {}).get("pin") != "123456":
+                return self.error(404, "PIN_UNKNOWN")
+            grant = str(uuid.uuid4())
+            s.pin_grant = grant
+            s.bump(lobby={"lobbyId": LOBBY2, "kind": "private", "pin": LOBBY_PIN, "players": [NAME, "FriendIn"], "grant": grant})
+            return self.answer(200, {"seat": self.seat(LOBBY2, "private", grant)})
+        if path == "/seat/v1/lobby" and method == "DELETE":
+            s.bump(lobby=None)
+            return self.answer(204)
+        if path == "/seat/v1/invites" and method == "POST":
+            name = (body or {}).get("name")
+            if name not in [f["name"] for f in FRIENDS]:
+                return self.error(404, "NOT_FRIEND")
+            if name == "FriendSlow":
+                time.sleep(4)
+            with s.lock:
+                s.sent.append(name)
+                s.invite_cursor += 1
+                s.lock.notify_all()
+            return self.answer(201, {"invite": {"inviteId": f"sent-{name}", "from": NAME, "to": name, "lobbyId": LOBBY2,
+                                                "lobbyKind": "private", "kind": "invite", "activity": "freeroam",
+                                                "expiresAt": int(time.time()) + 300, "generatedAt": int(time.time()),
+                                                "away": name in ("FriendAway", "FriendFail")}})
+        if path.startswith("/seat/v1/invites/") and method == "POST":
+            invite, _, verb = path[len("/seat/v1/invites/"):].partition("/")
+            if invite == "inv-flaky" and (verb == "accept" or s.flaky_declines == 0):
+                s.flaky_declines += verb == "decline"
+                return self.error(503, "SERVICE_UNAVAILABLE")  # a blip: the invite is still there
+            with s.lock:
+                s.invites = [i for i in s.invites if i["inviteId"] != invite]
+                s.sent = [n for n in s.sent if f"sent-{n}" != invite]
+                s.invite_cursor += 1
+                s.lock.notify_all()
+            if verb == "decline":
+                return self.answer(204)
+            if verb == "accept" and invite == "inv-1":
+                grant = str(uuid.uuid4())
+                s.bump(lobby={"lobbyId": LOBBY3, "kind": "open", "players": [NAME, "InviterOne"], "grant": grant})
+                return self.answer(200, {"seat": self.seat(LOBBY3, "open", grant)})
+            if verb == "accept" and invite == "inv-closed":
+                return self.error(404, "LOBBY_NOT_FOUND")
+            return self.error(404, "INVITE_NOT_FOUND")
+        return self.answer(404)
 
     def session(self, key):
         s = self.server
@@ -354,16 +486,20 @@ def main():
             print("\n".join(l for _, l in child.lines))
         want = {"cfg": "22", "started": "1", "first.live": "1", "first.token": KEY, "first.xuid": XUID, "first.gamertag": NAME,
                 "route.intent": "200", "route.intent_bad": "400", "route.moved": "409", "route.moved_bad": "400",
-                "route.friends": "404", "route.toasts": "404", "route.overlay": "404", "route.seat_get": "405",
+                "route.friends": "404", "route.toasts": "200", "route.overlay": "200", "route.seat_get": "405",
                 "route.state_bad": "400", "after.live": "1", "ended": "1", "seat_after_end": "409"}
         for k, v in want.items():
             if got.get(k) != v:
                 problems.append(f"flow: {k}={got.get(k)!r}, want {v!r}")
         if '"action":"none"' not in got.get("route.intent.body", "") or '"seq":0' not in got.get("route.intent.body", ""):
             problems.append(f"flow: lobby intent answered {got.get('route.intent.body')!r}")
-        for r in ("friends", "toasts", "overlay"):
+        for r in ("friends", "toasts", "overlay"):  # no seq that is the current one: at once
             if int(got.get(f"route.{r}.ms", "9999")) > 200:
-                problems.append(f"flow: /local/v1/{r} took {got.get(f'route.{r}.ms')} ms to answer 404")
+                problems.append(f"flow: /local/v1/{r} took {got.get(f'route.{r}.ms')} ms to answer")
+        if '"entries":[{"key":"game"' not in got.get("route.overlay.body", ""):
+            problems.append(f"flow: the overlay's page is not the hook's view: {got.get('route.overlay.body')!r}")
+        if '"toasts":[' not in got.get("route.toasts.body", ""):
+            problems.append(f"flow: the toasts answer is not one: {got.get('route.toasts.body')!r}")
         sessions = server.seen("POST", "/seat/v1/sessions")
         if len(sessions) != 1 or sessions[0][3].get("X-Fi-Game") != "fh2":
             problems.append(f"flow: {len(sessions)} session creates (want 1, X-Fi-Game fh2)")
@@ -566,6 +702,152 @@ def main():
         server.shutdown()
         server.server_close()
         print("game-refused".ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
+
+        # ------------------------------------------------------------------ 8. the overlay's routes, in-process
+        before = len(problems)
+        server = Fake()
+        server.audience = server.url
+        server.overlay = True
+        server.pin_grant = None
+        other = "http://127.0.0.1:1/"
+        server.idp_invites = [
+            {"from": "IdpFriend", "at": int(time.time()), "data": json.dumps({"server": other, "game": "fh3", "inviteId": "x-1",
+                                                                              "lobbyKind": "open", "activity": "freeroam"}).encode().hex()},
+            {"from": "InviterOne", "at": int(time.time()), "data": json.dumps({"server": server.url, "game": "fh2", "inviteId": "inv-1",
+                                                                               "lobbyKind": "open", "activity": "freeroam"}).encode().hex()}]
+        child, work = start("overlay", server, "", "overlay", 1)
+        err = child.finish(150)
+        got = child.values()
+        if VERBOSE:
+            print("\n".join(l for _, l in child.lines))
+
+        def doc(name):
+            p = work / f"{name}.json"
+            try:
+                return json.loads(p.read_text(encoding="utf-8")) if p.exists() and p.stat().st_size else None
+            except ValueError:
+                problems.append(f"overlay: {name} is not JSON: {p.read_text(errors='replace')[:200]!r}")
+                return None
+
+        def check(cond, what):
+            if not cond:
+                problems.append(f"overlay: {what}")
+
+        if got.get("first.live") != "1":
+            problems.append(f"overlay: launch.c did not go online: {got.get('first.live')!r}")
+        v0 = doc("view0") or {}
+        check([e["key"] for e in v0.get("entries", [])] == ["game", "lobby"], f"view0 entries {v0.get('entries')!r}")
+        check("quit" not in v0.get("game", {}) and v0.get("game", {}).get("name") == "Forza Horizon 2", f"view0 game {v0.get('game')!r}")
+        l0 = v0.get("lobby", {})
+        check(l0.get("seated") is True and l0.get("inLobby") is False and l0.get("note") and "joinPin" in l0 and "pin" not in l0
+              and "invite" not in l0 and "leave" not in l0, f"view0 lobby {l0!r}")
+        v1 = doc("view1") or {}
+        rows = {r["name"]: r for s in v1.get("friends", {}).get("sections", []) for r in s.get("rows", [])}
+        check(set(rows) == {"FriendIn", "FriendAway", "FriendFail", "FriendOff", "FriendSlow"}, f"view1 friends {sorted(rows)!r}")
+        check(all(r["pill"]["state"] == "noLobby" and not r["canInvite"] for r in rows.values()), "view1: out of a lobby, every pill is noLobby")
+        check(rows.get("FriendIn", {}).get("state") == "Forza Horizon 2" and rows.get("FriendIn", {}).get("xuid") == "2535400000000011"
+              and rows.get("FriendIn", {}).get("initials") == "FI" and rows.get("FriendIn", {}).get("disc", "").startswith("#FF"),
+              f"view1 FriendIn row {rows.get('FriendIn')!r}")
+        t1 = doc("toasts1") or {}
+        invites = [t for t in t1.get("toasts", []) if t.get("kind") == "invite"]
+        infos = [t for t in t1.get("toasts", []) if t.get("kind") == "info"]
+        check(len(invites) == 3 and [t["id"] for t in invites] == ["inv-flaky", "inv-closed", "inv-1"] and invites[0]["invite"]["top"]
+              and invites[0]["invite"]["takesY"] and not invites[1]["invite"]["top"] and "InviterTwo" in invites[0]["title"]
+              and invites[0]["body"] == "Free Roam" and 0 < invites[0]["expiresInMs"] <= 100000, f"toasts1 invites {invites!r}")
+        check(t1.get("suppress") == ["y", "f6", "x", "f7"] and t1.get("text", {}).get("toDecline"), f"toasts1 suppress/text {t1.get('suppress')!r}")
+        titles = [t["title"] for t in infos]
+        check(any("OtherGamer" in t for t in titles) and any(t.get("body") == "Forza Motorsport 5" for t in infos),
+              f"toasts1: no info toast for the other game's invitation: {infos!r}")
+        check(any("IdpFriend" in t and "another server" in t for t in titles), f"toasts1: no info toast for another server's invitation: {titles!r}")
+        check(not any("InviterOne" in t for t in titles), "toasts1: this server's own invitation, carried by the IdP too, was told again")
+        i0 = doc("intent0") or {}
+        check(i0.get("seq") == 0 and i0.get("action") == "none", f"intent0 {i0!r}")
+        check(got.get("route.pin_bad") == "400" and got.get("route.pin_unknown") == "202" and got.get("route.pin_ok") == "202",
+              f"joinPin answers {got.get('route.pin_bad')}/{got.get('route.pin_unknown')}/{got.get('route.pin_ok')}")
+        check(any("No lobby has that PIN" in t["title"] and t["kind"] == "warning" for t in (doc("toasts_pin") or {}).get("toasts", [])),
+              f"the unknown PIN's refusal was not told: {doc('toasts_pin')!r}")
+        i1 = doc("intent1") or {}
+        check(i1.get("seq") == 1 and i1.get("action") == "move" and i1.get("via") == "pin" and i1.get("lobbyId") == LOBBY2
+              and i1.get("kind") == "private" and i1.get("hostXuid") == HOST and i1.get("game") == "fh2" and i1.get("deadline")
+              and i1.get("gameSession") is None, f"intent1 {i1!r}")
+        check(server.pin_grant and any(s.get("grant") == server.pin_grant for s in child.seats()),
+              "the PIN's seat never reached the seat answer")
+        v2 = doc("view2") or {}
+        l2 = v2.get("lobby", {})
+        check(l2.get("inLobby") and l2.get("kind") == "private" and l2.get("leader") is True and (l2.get("pin") or {}).get("text") == "048 291"
+              and (l2.get("invite") or {}).get("enabled") is True and "joinPin" not in l2 and "leave" in l2
+              and [p["name"] for p in l2.get("players", [])] == [NAME, "FriendIn"], f"view2 lobby {l2!r}")
+        rows2 = {r["name"]: r for s in v2.get("friends", {}).get("sections", []) for r in s.get("rows", [])}
+        check(rows2.get("FriendIn", {}).get("pill", {}).get("state") == "inLobby" and rows2.get("FriendAway", {}).get("canInvite") is True
+              and rows2.get("FriendOff", {}).get("canInvite") is False, f"view2 pills {[(n, r['pill']['state'], r['canInvite']) for n, r in rows2.items()]!r}")
+        waited = int(got.get("route.view_wait.ms", "0"))
+        check(2700 <= waited <= 4500 and got.get("route.view_wait") == "200" and (doc("view_wait") or {}).get("seq") == v2.get("seq"),
+              f"the page's long poll with nothing new answered after {waited} ms")
+        slow, show = int(got.get("route.invite_slow.ms", "9999")), int(got.get("route.show_during.ms", "9999"))
+        check(got.get("route.invite_slow") == "202" and slow < 1000 and got.get("route.invite_slow_again") == "409"
+              and got.get("route.show_during") == "200" and show < 500 and got.get("route.hide_during") == "200",
+              f"a slow invite send: invite {got.get('route.invite_slow')} in {slow} ms, again {got.get('route.invite_slow_again')}, "
+              f"show {got.get('route.show_during')} in {show} ms")
+        vd = doc("view_during") or {}
+        check("invite:FriendSlow" in vd.get("busy", []) and any(r["name"] == "FriendSlow" and r["pill"]["state"] == "sending"
+                                                                for s in vd.get("friends", {}).get("sections", []) for r in s["rows"]),
+              f"the slow invite is not shown as being sent: {vd.get('busy')!r}")
+        check(got.get("route.invite_away") == "202", f"invite_away {got.get('route.invite_away')}")
+        carries = [c for c in server.seen("POST", "/identity/v1/invites") if c[4] and c[4].get("to") == ["FriendAway"]]
+        if not carries:
+            problems.append("overlay: the invite to a friend away from the server was not carried by the Identity Provider")
+        else:
+            data = json.loads(bytes.fromhex(carries[0][4]["data"]))
+            check(carries[0][4].get("game") == "forzamp" and data.get("inviteId") == "sent-FriendAway" and data.get("game") == "fh2"
+                  and data.get("lobbyKind") == "private" and data.get("server", "").rstrip("/") == server.url, f"the carry's data {data!r}")
+        check(got.get("route.invite_fail") == "202" and server.seen("POST", "/seat/v1/invites/sent-FriendFail/decline"),
+              "the invite whose carry failed was not taken back")
+        check(got.get("route.invite_stranger") == "404" and got.get("route.create") == "400", "a stranger's invite or createLobby")
+        check(not [t for t in (doc("toasts_open") or {}).get("toasts", []) if t.get("kind") == "invite"]
+              and (doc("toasts_open") or {}).get("suppress") == [], "the invite toast showed while the page was open")
+        t2 = doc("toasts2") or {}
+        check(any("Invite sent to FriendAway" in t["title"] for t in t2.get("toasts", [])), f"toasts2: no 'Invite sent' notice: {t2!r}")
+        check(any("Couldn't send the invite" in t["title"] and t["kind"] == "warning" for t in t2.get("toasts", [])),
+              f"toasts2: the failed carry's refusal was not told: {[t['title'] for t in t2.get('toasts', [])]!r}")
+        tf = doc("toasts_flaky") or {}
+        check(got.get("route.accept_flaky") == "200" and [t["id"] for t in tf.get("toasts", []) if t["kind"] == "invite"][:1] == ["inv-flaky"]
+              and any("Couldn't join the lobby" in t["title"] for t in tf.get("toasts", [])),
+              f"an accept that failed for a while lost the invite or told nothing: {[t['id'] + ':' + t['title'] for t in tf.get('toasts', [])]!r}")
+        check(got.get("route.decline_flaky1") == "409" and got.get("route.decline_flaky2") == "200",
+              f"decline after a blip: {got.get('route.decline_flaky1')} then {got.get('route.decline_flaky2')}")
+        tc = doc("toasts_closed") or {}
+        check(got.get("route.accept_closed") == "200" and any("That lobby closed" in t["title"] for t in tc.get("toasts", []))
+              and "inv-closed" not in [t["id"] for t in tc.get("toasts", [])],
+              f"a refused accept: not its code's words, or the invite stayed: {[t['id'] + ':' + t['title'] for t in tc.get('toasts', [])]!r}")
+        check(got.get("route.toast_long") == "404", f"an over-long toast id: {got.get('route.toast_long')}")
+        wake = int(got.get("route.toasts_wake.ms", "0"))
+        check(got.get("route.dismiss") == "200" and 200 <= wake <= 1500, f"the toasts long poll woke after {wake} ms (dismiss {got.get('route.dismiss')})")
+        check(got.get("route.toast_gone") == "404" and got.get("route.toast_bad") == "400" and got.get("route.accept") == "200",
+              f"toast actions {got.get('route.toast_gone')}/{got.get('route.toast_bad')}/{got.get('route.accept')}")
+        check(server.seen("POST", "/seat/v1/invites/inv-1/accept"), "the accept never reached the server")
+        i2 = doc("intent2") or {}
+        check(i2.get("seq") == 2 and i2.get("action") == "move" and i2.get("via") == "invite" and i2.get("lobbyId") == LOBBY3, f"intent2 {i2!r}")
+        i3 = doc("intent3") or {}
+        check(got.get("route.leave") == "202" and server.seen("DELETE", "/seat/v1/lobby") and i3.get("seq") == 3
+              and i3.get("action") == "leave", f"leave {got.get('route.leave')} intent3 {i3!r}")
+        check(got.get("stress.done") == "8" and got.get("stress.bad") == "0", f"threads at once: done {got.get('stress.done')} bad {got.get('stress.bad')}")
+        log = log_checks("overlay", work, [PIN, KEY, UDPKEY, LOBBY_PIN, *server.tokens, *server.idp_presences, *server.seat_presences],
+                         [server.url[7:]])
+        # the child's own launch.c answers intents too (its intents thread, as in a game): the seq 1 intent is answered once,
+        # by this script or by launch.c, whichever comes first; the second answer is stale
+        check(got.get("route.moved1_again") == "409" and (got.get("route.moved1") == "204" or
+              (got.get("route.moved1") == "409" and "4.0: lobby intent answered: " in log)),
+              f"the move intent was not answered exactly once: {got.get('route.moved1')} {got.get('route.moved1.body')!r}, "
+              f"then {got.get('route.moved1_again')} {got.get('route.moved1_again.body')!r}")
+        for line in ("ONLINE: the overlay asks for its page (in-process).", "ONLINE: joined a private lobby with a PIN",
+                     "ONLINE: invite sent to FriendAway (through the Identity Provider).", "ONLINE: invite accepted"):
+            if line not in log:
+                problems.append(f"overlay: log line missing: {line}")
+        if any(s in err for s in (PIN, KEY, UDPKEY)):
+            problems.append("overlay: a secret reached stderr")
+        server.shutdown()
+        server.server_close()
+        print("overlay".ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
 
     if problems:
         print("\n".join(problems))

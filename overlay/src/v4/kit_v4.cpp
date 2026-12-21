@@ -23,11 +23,17 @@ HMODULE g_module = nullptr;
 unsigned g_port = 0;
 wchar_t g_auth[48 + 160] = L""; // "Authorization: Bearer <token>\r\n" (never logged)
 HINTERNET g_session = nullptr;
+LapiSend g_in_process = nullptr; // Infinity Launcher's start: the hook answers in-process
+constexpr size_t kAnswerMax = 256u << 10;
 } // namespace
 
-bool KitStart(HMODULE self, unsigned port, const char *token) {
+bool KitStart(HMODULE self, unsigned port, const char *token, LapiSend in_process) {
     g_module = self;
     g_port = port;
+    if (in_process && !port) {
+        g_in_process = in_process;
+        return true;
+    }
     swprintf_s(g_auth, L"Authorization: Bearer %hs\r\n", token);
     g_session = WinHttpOpen(L"ForzaMPOverlay/4", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     return g_session != nullptr;
@@ -37,6 +43,14 @@ HMODULE KitModule() { return g_module; }
 
 unsigned Request(const wchar_t *method, const std::wstring &path, const std::string &body, std::string &answer, DWORD receive_ms) {
     answer.clear();
+    if (g_in_process) {
+        answer.resize(kAnswerMax);
+        size_t size = 0;
+        const uint32_t status = g_in_process(method, path.c_str(), body.empty() ? nullptr : body.data(), body.size(), answer.data(),
+                                             answer.size(), &size);
+        answer.resize(size < answer.size() ? size : 0);
+        return status;
+    }
     if (!g_session) return 0;
     HINTERNET connection = WinHttpConnect(g_session, L"127.0.0.1", static_cast<INTERNET_PORT>(g_port), 0);
     if (!connection) return 0;
@@ -55,7 +69,7 @@ unsigned Request(const wchar_t *method, const std::wstring &path, const std::str
             for (;;) {
                 DWORD available = 0, read = 0;
                 if (!WinHttpQueryDataAvailable(request, &available) || !available) break;
-                if (answer.size() + available > (256u << 10)) { status = 0; answer.clear(); break; }
+                if (answer.size() + available > kAnswerMax) { status = 0; answer.clear(); break; }
                 const size_t at = answer.size();
                 answer.resize(at + available);
                 if (!WinHttpReadData(request, answer.data() + at, available, &read)) { answer.resize(at); break; }

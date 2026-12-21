@@ -231,12 +231,14 @@ struct Palette {
 
 struct Words {
     std::string hold = "Hold", to_accept = "to accept", next = "Next in line", seconds = "{n} s";
+    std::string to_decline; // the X (F7) hold's words ("to decline"); "" when the answer offers no decline hold
 };
 
 struct Answer {
     uint64_t seq = 0;
     std::vector<Toast> toasts;
     bool suppress_y = false, suppress_f6 = false;
+    bool suppress_x = false, suppress_f7 = false; // the top invite's decline hold: X (F7), kept from the game meanwhile
     Words words;
     Palette palette;
 };
@@ -313,6 +315,8 @@ inline bool ParseAnswer(const char *data, size_t size, Answer &out) {
             if (k.type != Json::Type::String) continue;
             if (k.text == "y") a.suppress_y = true;
             if (k.text == "f6") a.suppress_f6 = true;
+            if (k.text == "x") a.suppress_x = true;
+            if (k.text == "f7") a.suppress_f7 = true;
         }
     }
     if (const Json *w = root.Get("text"); w && w->type == Json::Type::Object) {
@@ -320,6 +324,7 @@ inline bool ParseAnswer(const char *data, size_t size, Answer &out) {
         a.words.to_accept = Cut(w->Str("toAccept", "to accept"));
         a.words.next = Cut(w->Str("next", "Next in line"));
         a.words.seconds = Cut(w->Str("seconds", "{n} s"));
+        a.words.to_decline = Cut(w->Str("toDecline"));
     }
     if (const Json *p = root.Get("palette"); p && p->type == Json::Type::Object) {
         struct Role { const char *name; uint32_t Palette::*field; };

@@ -2,7 +2,7 @@
 
 Builds the test hook, tests/v4_launch_test.c's child and tests/v4_overlay_load_fake.c (a stand-in overlay that writes the
 host it was handed). A fake launcher local API refuses the seat (409: offline; the overlay is loaded online or not). Checked:
-- with the DLL there: fi_overlay_start gets ABI 1, size 80 (FiOverlayHostV4), flags FI_OVERLAY_V4 (4), an empty UI pipe, the
+- with the DLL there: fi_overlay_start gets ABI 2, size 72 (FiOverlayHostV4, its lapi_send set), flags FI_OVERLAY_V4 (4), an empty UI pipe, the
   session file's port and token; its log line reaches forzamp.log; the hook says the overlay started;
 - no DLL: the hook says the launcher's own window shows its toasts, and plays on;
 - a DLL that refuses (a 3.x overlay answers FI_OVERLAY_E_PIPE, -4): the hook says so and plays on;
@@ -82,7 +82,7 @@ def main():
             return host, log
 
         host, log = child("loaded")
-        want = {"abi": "2", "size": "64", "flags": "4", "pipe_len": "0", "port": str(api.server_address[1]), "token": TOKEN, "log": "1"}
+        want = {"abi": "2", "size": "72", "send": "1", "flags": "4", "pipe_len": "0", "port": str(api.server_address[1]), "token": TOKEN, "log": "1"}
         for key, value in want.items():
             if host.get(key) != value:
                 problems.append(f"loaded: {key} = {host.get(key)!r}, want {value!r}")

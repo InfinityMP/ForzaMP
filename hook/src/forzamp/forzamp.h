@@ -128,7 +128,8 @@ unsigned fi_lapi_send(const wchar_t *method, const wchar_t *path, const char *bo
                       size_t *size);
 /* The 4.0 overlay (the launcher's toasts in the game's frame): its path, <root>\data\forzamp\forzamp-overlay.dll, and what it
    needs to reach the local API itself (the port, the token into `token`: the caller zeroes it once the overlay copied it).
-   1 when the session file named the local API. */
+   1 when the session file named the local API, or on Infinity Launcher's start (online/online.h): then with port 0 and token
+   "", the overlay asking this hook in-process (overlay_host.h lapi_send). */
 int fi_lapi_overlay(wchar_t *path, size_t path_cap, unsigned *port, char *token, size_t token_cap);
 /* Starts the launch thread (account.c, instead of the Beta account thread): 1 when it runs. */
 int fi_launch_start(const wchar_t *bin);

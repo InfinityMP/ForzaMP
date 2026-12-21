@@ -49,6 +49,9 @@ std::atomic<bool> g_drawing{false}; // the game's first frame was drawn: the ove
 std::atomic<bool> g_takes_y{false}; // an accept toast is drawn and the launcher said suppress y: input.cpp holds Y and F6 back
 std::atomic<bool> g_hold_input{false}; // input.cpp: Y (WGI or XInput) or F6 is down
 std::atomic<bool> g_dev_hold{false};   // the dev host's test: as if Y were held
+std::atomic<bool> g_takes_x{false};    // the top invite's decline hold is drawn (suppress x): input.cpp holds X and F7 back
+std::atomic<bool> g_decline_input{false}; // input.cpp: X (WGI or XInput) or F7 is down
+std::atomic<bool> g_dev_decline{false};   // the dev host's test: as if X were held
 
 using v4::Col;
 using v4::EaseIn;
@@ -155,7 +158,10 @@ uint64_t g_seen_at = 0;
 v4::Words g_words;
 v4::Palette g_palette;
 v4::Hold g_hold;
+v4::Hold g_decline; // the top invite's X (F7) hold: full, it is declined
 bool g_suppress_y = false;
+bool g_suppress_x = false;
+float g_decline_progress = 0; // the render thread's, for the card
 
 constexpr uint64_t kEnterMs = 240, kFadeInMs = 200, kToastOutMs = 220, kToastGoneMs = 260, kInviteOutMs = 300, kInviteGoneMs = 320;
 
@@ -181,6 +187,7 @@ void Sync(uint64_t now) {
             if (!c.left) c.left = now;
         g_seen_seq = ~0ull;
         g_suppress_y = false;
+        g_suppress_x = false;
         return;
     }
     g_seen_seq = answer.seq;
@@ -188,6 +195,7 @@ void Sync(uint64_t now) {
     g_words = answer.words;
     g_palette = answer.palette;
     g_suppress_y = answer.suppress_y;
+    g_suppress_x = answer.suppress_x && !answer.words.to_decline.empty();
     std::vector<Card> next;
     for (const v4::Toast &t : answer.toasts) {
         auto it = std::find_if(g_cards.begin(), g_cards.end(), [&](const Card &c) { return c.toast.id == t.id; });
@@ -297,7 +305,9 @@ float InviteCard(ImDrawList *dl, const Card &c, float x, float y, float alpha, f
     const float rule = top ? kRuleTop : kRule;
     const float title_line = 28 * kLine, caption_line = 36; // Text.Caption's LineHeight 36
     const bool hold_row = top && !inv.notice, next_row = !inv.top && !c.left;
-    const float col1 = title_line + 2 + caption_line + (hold_row ? 12 + 60 : next_row ? 12 + caption_line : 0);
+    const bool decline_row = hold_row && g_suppress_x;
+    const float col1 = title_line + 2 + caption_line + (hold_row ? 12 + 60 : next_row ? 12 + caption_line : 0) +
+                       (decline_row ? 6 + caption_line : 0);
     const float content = std::max(76.0f + 2, col1);
     const float h = (2 * rule + 20 + 22 + content) * s;
     if (!draw) return h;
@@ -347,6 +357,20 @@ float InviteCard(ImDrawList *dl, const Card &c, float x, float y, float alpha, f
         }
         hx += ring + 12 * s;
         dl->AddText(v4::Toasts().semibold, Px(25, s), ImVec2(hx, ty + text_pad), Col(g_palette.text, alpha), g_words.to_accept.c_str());
+        if (decline_row) { // "Hold X to decline" (F7 without a pad), with its own small ring
+            ty += row + 6 * s;
+            const float small = 30 * s, w = 3.5f * s, r = small / 2 - w / 2;
+            const ImVec2 dc(tx + small / 2, ty + caption_line * s / 2);
+            dl->AddCircle(dc, r, Col(g_palette.track, alpha), 32, w);
+            if (g_decline_progress > 0) {
+                const float a0 = -3.14159265f / 2, a1 = a0 + g_decline_progress * 2 * 3.14159265f;
+                dl->PathArcTo(dc, r, a0, a1, 32);
+                dl->PathStroke(Col(g_palette.bad, alpha), ImDrawFlags_None, w);
+            }
+            const std::string line = g_words.hold + (pad ? " X " : " F7 ") + g_words.to_decline;
+            dl->AddText(v4::Toasts().regular, Px(24, s), ImVec2(tx + small + 10 * s, ty + (caption_line * s - Px(24, s)) / 2),
+                        Col(g_palette.text_muted, alpha), line.c_str());
+        }
     } else if (next_row) {
         ty += 12 * s;
         dl->AddText(v4::Toasts().regular, Px(24, s), ImVec2(tx, ty + caption_pad), Col(g_palette.text_muted, alpha), g_words.next.c_str());
@@ -395,6 +419,17 @@ void DrawToasts(float width, float height, float dt) {
         PostAction(top, "accept");
         top.clear();
     }
+    // the decline hold (the hook's own toasts): X or F7 held on the top invite
+    g_takes_x = !top.empty() && g_suppress_x;
+    const bool declining = g_decline_input.load() || g_dev_decline.load();
+    if (g_decline.Update(g_suppress_x ? top : std::string(), declining, dt)) {
+        for (Card &c : g_cards)
+            if (c.toast.id == top && !c.left) c.left = now;
+        Log("4.0 toasts: an invite declined by a hold in the game");
+        PostAction(top, "decline");
+        top.clear();
+    }
+    g_decline_progress = g_decline.progress;
     const float ring = std::max(g_hold.progress, remote);
 
     ImDrawList *dl = ImGui::GetForegroundDrawList();
@@ -450,8 +485,9 @@ void SendEvent(uint8_t kind, const std::string &detail) {
 // The invite toasts' hold: input.cpp reads Y (and F6) and keeps them from the game while the launcher says an accept toast takes them.
 bool InviteToastsOnScreen() { return g_takes_y.load() && !InPassthrough(); }
 void SetInviteHold(bool held) { g_hold_input = held; }
-bool LobbyRequestsOnScreen() { return false; } // OD-253's join requests: not in 4.0's toasts
-void SetLobbyHolds(bool, bool) {}
+// OD-253's join requests are not in 4.0's toasts: the X (F7) hold here is the top invite's decline (the hook's own toasts)
+bool LobbyRequestsOnScreen() { return g_takes_x.load() && !InPassthrough(); }
+void SetLobbyHolds(bool, bool decline) { g_decline_input = decline; }
 
 void PushToast(ToastKind, const std::string &, const std::string &, uint16_t, bool) {} // the launcher's toasts only
 
@@ -478,7 +514,8 @@ extern "C" __declspec(dllexport) uint32_t fi_overlay_toasts_state(char *out, uin
         std::lock_guard<std::mutex> lock(fi::g_lock);
         text = "{\"seq\":" + std::to_string(fi::g_have ? fi::g_answer.seq : 0) + ",\"polls\":" + std::to_string(fi::g_polls) +
                ",\"status\":" + std::to_string(fi::g_status) + ",\"drawing\":" + (fi::g_drawing.load() ? "true" : "false") +
-               ",\"takesY\":" + (fi::g_takes_y.load() ? "true" : "false") + ",\"shown\":" + fi::g_drawn_state + "}";
+               ",\"takesY\":" + (fi::g_takes_y.load() ? "true" : "false") +
+               ",\"takesX\":" + (fi::g_takes_x.load() ? "true" : "false") + ",\"shown\":" + fi::g_drawn_state + "}";
     }
     const size_t n = text.size() < cap - 1 ? text.size() : cap - 1;
     memcpy(out, text.data(), n);
@@ -489,4 +526,9 @@ extern "C" __declspec(dllexport) uint32_t fi_overlay_toasts_state(char *out, uin
 // The development host only (FI_OVERLAY_DEV, the tests): as if Y were held (1) or let go (0).
 extern "C" __declspec(dllexport) void fi_overlay_toasts_dev_hold(int32_t held) {
     if (fi::DevHost()) fi::g_dev_hold = held != 0;
+}
+
+// The development host only: as if X were held (1) or let go (0): the top invite's decline hold.
+extern "C" __declspec(dllexport) void fi_overlay_toasts_dev_decline(int32_t held) {
+    if (fi::DevHost()) fi::g_dev_decline = held != 0;
 }

@@ -58,5 +58,5 @@ static const FiGamePatch fi_fh3_azimuth_save[] = {
      .azimuth_save_patches = fi_fh3_azimuth_save,                                                                             \
      .azimuth_save_patch_count = sizeof(fi_fh3_azimuth_save) / sizeof(fi_fh3_azimuth_save[0]), .udp_ports = {5001, 5000}, .fake_rta = 1, \
      .qos_echo = 1, .hoppers = {L"freeroam_qos", L"carmeet_qos", L"roadtrip_qos"} /* FH2 copy */,                     \
-     .eo_log_name = L"FH3_ExtraOptions.log"}
+     .eo_log_name = L"FH3_ExtraOptions.log", .display_name = "Forza Horizon 3", .invite_lobbies = FI_LOBBY_OPEN}
 #endif

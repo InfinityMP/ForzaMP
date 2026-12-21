@@ -552,6 +552,21 @@ int SelfTest() {
     OverlayView b;
     for (const char *bad :{"", "[]", "{\"seq\":1}", "{\"seq\":1,\"entries\":[]}", "{\"seq\":\"1\",\"entries\":[{\"key\":\"game\"}]}", "{\"seq\":1,\"entries\":{}}"})
         if (ParseView(bad, std::strlen(bad), b)) return Fail(bad);
+    // the hook's own view (Infinity Launcher's start): Game and Lobby only, no quit, no report; the Invite column's friends
+    const char *hook =
+        R"({"seq":4,"text":{"title":"ForzaMP"},"entries":[{"key":"game","title":"Game","icon":"gamepad"},{"key":"lobby","title":"Lobby","icon":"friends"}],)"
+        R"("busy":["invite:Kai"],"game":{"name":"A Game","status":"Playing on example.net","backToGame":"Back to Game"},)"
+        R"("lobby":{"seated":true,"inLobby":true,"kind":"private","leader":true,"you":"You","title":"Private lobby","subtitle":"Free Roam · 2 of 8 players","note":"",)"
+        R"("invite":{"label":"Invite Friends","enabled":true,"why":""},"pin":{"label":"Lobby PIN","text":"048 291","caption":"c"},)"
+        R"("players":[{"name":"Kai","initials":"K","disc":"#FF2F6BFF","you":false,"xuid":null}],"leave":{"label":"Leave Lobby","title":"t","body":"b","yes":"Leave","no":"Cancel"}},)"
+        R"("friends":{"signedIn":true,"loading":false,"invite":{"title":"Invite Players"},"sections":[{"key":"friends","title":"","rows":[)"
+        R"({"kind":"friend","id":"Kai","name":"Kai","initials":"K","disc":"#FF2F6BFF","presence":"online","state":"Online","pill":{"text":"Inviting","state":"sending"},"showPill":true,"canInvite":false,"xuid":null}]}]}})";
+    OverlayView h;
+    if (!ParseView(hook, std::strlen(hook), h) || h.entries.size() != 2 || h.game.quit.present || h.report.present || !h.Busy("invite:Kai") ||
+        !h.lobby.has_pin || h.lobby.pin_text != "048 291" || h.lobby.join_pin.present || !h.lobby.leave.present || !h.lobby.invite_enabled ||
+        h.friends.sections.size() != 1 || h.friends.sections[0].rows.size() != 1 || h.friends.sections[0].rows[0].pill_state != "sending" ||
+        h.friends.sections[0].rows[0].can_invite)
+        return Fail("the hook's own view");
     std::printf("selftest ok\n");
     return 0;
 }

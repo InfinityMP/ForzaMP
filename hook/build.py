@@ -100,6 +100,10 @@ SOURCES = [
     "src/forzamp/online/online_ini.c",
     "src/forzamp/online/online_http.c",
     "src/forzamp/online/online_session.c",
+    "src/forzamp/online/online_lobby.c",
+    "src/forzamp/online/online_invites.c",
+    "src/forzamp/online/online_overlay.c",
+    "src/forzamp/online/online_texts.c",
     "src/forzamp/rta.c",  # W7 (FH3): the fake RTA websocket
     "src/forzamp/qos_echo.c",  # W7 (FH3): the QoS echo on 127.0.0.1:3075
     # src/games: each game's ops (games/game_ops.h), paired with its profile row by the registry

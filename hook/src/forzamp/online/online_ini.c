@@ -201,6 +201,8 @@ const char *fi_online_ini_parse(const char *text, size_t size, FiOnlineIni *out)
     return why;
 }
 
+static wchar_t online_root[PATH_CAPACITY]; /* <Azimuth> of a start fi_online_load took (the overlay's folder) */
+
 int fi_online_load(const wchar_t *root, const char **why) {
     static wchar_t folder[PATH_CAPACITY], path[PATH_CAPACITY];
     static char text[INI_FILE_MAX];
@@ -235,7 +237,13 @@ int fi_online_load(const wchar_t *root, const char **why) {
         *why = wrong;
         return 0;
     }
+    for (n = 0; root[n] && n + 1 < PATH_CAPACITY; ++n) online_root[n] = root[n];
+    online_root[n] = 0;
     fi_online_begin(&ini);
     fi_udp_zero(&ini, sizeof(ini));
     return 1;
+}
+
+const wchar_t *fi_online_root(void) {
+    return online_root;
 }
