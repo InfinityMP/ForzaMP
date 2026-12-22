@@ -22,7 +22,7 @@ typedef struct {
    short English phrase naming the key, never its value (static text). */
 const char *fi_online_ini_parse(const char *text, size_t size, FiOnlineIni *out);
 
-/* cfg.c (no FI_LAUNCH): 1 when this is Infinity Launcher's start (INFINITY_LAUNCHER=1 and <root>\data\forzamp\online.ini
+/* cfg.c: 1 when this is Infinity Launcher's start (INFINITY_LAUNCHER=1 and <root>\data\forzamp\online.ini
    reads as MOD_ONLINE.md 2 says); the session then starts on its own thread. 0 otherwise, with `*why` "" when
    INFINITY_LAUNCHER is not 1, else what is wrong (static text, no value of the file). */
 int fi_online_load(const wchar_t *root, const char **why);
@@ -39,6 +39,11 @@ unsigned fi_online_local(const wchar_t *method, const wchar_t *path, const char 
                          size_t *size);
 /* Ends the server session and presence (best effort, 2 s each); nothing more is asked afterwards. */
 void fi_online_end(void);
+/* launch.c: the game read its identity before the seat came (the server full: the session still queued, or seated a moment
+   too late), so this process plays offline. The session thread keeps the place in the queue in the background (MOD_ONLINE.md
+   3.9): toasts with the place, and once a seat is granted a toast to start the game again (the identity a running game read
+   cannot change), the seat held a while for that next start. 1 when the place is held, 0 when there is none to hold. */
+int fi_online_queue_hold(void);
 
 /* online_http.c: one HTTP request to an origin (http or https, no proxy). */
 typedef struct {

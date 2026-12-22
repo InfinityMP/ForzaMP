@@ -132,12 +132,8 @@ int main(void) {
     check(net_forward_stopped(&request), "and after an Abort");
 
     HRESULT error = S_OK;
-    net_mode = NET_MODE_CAPTURE;
-    check(!net_forward_bounded(&request, &error) && error == NET_OFFLINE_ERROR, "NetMode Capture: nothing forwarded");
-    net_mode = NET_MODE_PROXY;
-    test_config.launch = FI_LAUNCH_OFFLINE;
-    error = S_OK;
-    check(!net_forward_bounded(&request, &error) && error == NET_OFFLINE_ERROR, "Play offline: nothing forwarded");
+    net_mode = NET_MODE_OFF;
+    check(!net_forward_bounded(&request, &error) && error == NET_OFFLINE_ERROR, "an offline start: nothing forwarded");
 
     printf(failures ? "net_forward_test: %d FAILED\n" : "net_forward_test: ok\n", failures);
     return failures != 0;

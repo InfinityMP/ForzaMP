@@ -114,7 +114,7 @@ static int net_install_co_create(unsigned char *base) {
 void azimuth_apply_network(const wchar_t *directory) {
     net_read_settings(directory);
     if (net_mode == NET_MODE_OFF) {
-        log_append("NETWORK: off (ForzaMP.cfg [hook] NetMode=Off; Proxy or Capture turns it on).\r\n");
+        log_append("NETWORK: off (offline: online only through Infinity Launcher's data\\forzamp\\online.ini).\r\n");
         return;
     }
     net_azimuth_base = (unsigned char *)GetModuleHandleW(NULL);
@@ -124,11 +124,8 @@ void azimuth_apply_network(const wchar_t *directory) {
         log_append(net_offsets->name);
         log_append(".\r\n");
         net_install_trace();
-        log_append(net_mode == NET_MODE_PROXY
-                       ? "NETWORK: HTTP hook installed; requests are captured to "
-                         "forzamp-network.jsonl and forwarded to the [hook] Server.\r\n"
-                       : "NETWORK: HTTP hook installed; requests are captured to "
-                         "forzamp-network.jsonl and answered offline, as Azimuth does.\r\n");
+        log_append("NETWORK: HTTP hook installed; requests are captured to forzamp-network.jsonl and forwarded to the seat's "
+                   "server once the session is online.\r\n");
     } else if (result < 0) {
         net_mode = NET_MODE_OFF;
         log_append("NETWORK: HTTP hook could not be written; network layer disabled.\r\n");

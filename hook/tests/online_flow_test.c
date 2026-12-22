@@ -10,6 +10,7 @@
      "seat t=<unix ms> status=<s> state=<state> grant=<grantId> position=<n>" (never the key);
    - the launch thread starts (launch.c's handshake on the same in-process answer); "first.*" is the session after it;
    - "game": the game's first identity request (account.c's wait) right after the start: "account_wait_ms";
+   - "hold": "game", then every notice toast once as it first shows: "toast t=<unix ms> id=<id> kind=<kind> title=<title>";
    - "flow": the other local API routes once (lobby intent, moved, friends, toasts, a wrong method), each "route.<name>=<status>"
      with "ms" (the toasts and the page answer at once when no seq is the current one);
    - "overlay": the overlay's routes in a script (docs/contracts/MOD_OVERLAY.md): the page and the toasts, a PIN join and its move
@@ -211,6 +212,25 @@ static void wait_idle(void) {
     if (answer) HeapFree(GetProcessHeap(), 0, answer);
 }
 
+/* "hold": each notice toast the first time it shows, "toast t=<unix ms> id=<id> kind=<kind> title=<title>". */
+static void print_new_toasts(void) {
+    static char answer[65536], seen[64][16];
+    static unsigned seen_count;
+    char line[700], id[16], kind[16], title[400];
+    if (send_fn(L"GET", L"/local/v1/toasts", 0, answer, sizeof(answer)) != 200) return;
+    for (const char *at = strstr(answer, "{\"id\":\"n"); at; at = strstr(at + 1, "{\"id\":\"n")) {
+        field(at, "id", id, sizeof(id));
+        unsigned i = 0;
+        while (i < seen_count && strcmp(seen[i], id)) ++i;
+        if (i < seen_count || seen_count == 64) continue;
+        strcpy(seen[seen_count++], id);
+        field(at, "kind", kind, sizeof(kind));
+        field(at, "title", title, sizeof(title));
+        snprintf(line, sizeof(line), "toast t=%llu id=%s kind=%s title=%s\n", unix_ms(), id, kind, title);
+        say(line);
+    }
+}
+
 static void overlay_script(void) {
     char line[256];
     Sleep(1500); /* the roster's first answer */
@@ -312,7 +332,8 @@ int wmain(int argc, wchar_t **argv) {
     StateFn state_fn = (StateFn)(void *)need(dll, "Fh2TestLaunchState");
     HANDLE watcher = CreateThread(0, 0, watch, 0, 0, 0);
     /* "game": the game's first identity request right after the start, as the LocalUser getters make it (account.c) */
-    int game = !wcscmp(argv[3], L"game");
+    int hold = !wcscmp(argv[3], L"hold"); /* "game", then the notice toasts while the queue place is held */
+    int game = !wcscmp(argv[3], L"game") || hold;
     if (game) ((VoidFn)(void *)need(dll, "Fh2TestAccountArm"))();
     snprintf(line, sizeof(line), "started=%d\n", ((StartFn)(void *)need(dll, "Fh2TestLaunchStart"))(argv[2]));
     say(line);
@@ -343,6 +364,7 @@ int wmain(int argc, wchar_t **argv) {
             static char answer[256];
             send_fn(L"POST", L"/local/v1/game/state", "{\"game\":\"fh2\",\"loaded\":true,\"mode\":\"freeroam\"}", answer, sizeof(answer));
         }
+        if (hold) print_new_toasts();
         Sleep(200);
     }
     state(state_fn, "after");

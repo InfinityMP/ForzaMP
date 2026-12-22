@@ -1,5 +1,5 @@
-/* OD-118 (P1): the identity of the launcher's Play offline (FI_LAUNCH=v1;offline). The launcher
-   passes the chosen local profile as FI_OFFLINE_XUID (decimal) and FI_OFFLINE_GAMERTAG; account.c
+/* OD-118 (P1): an offline identity a launcher names for an online start whose seat did not come (account.c's fallback).
+   The launcher passes the chosen local profile as FI_OFFLINE_XUID (decimal) and FI_OFFLINE_GAMERTAG; account.c
    answers the game's LocalUser getters with them, and applies the Azimuth save rows (OD-239 8, every
    profile whatever its mode), so the profile plays Azimuth's main save User_9000000000000 under its own
    name (a game with no rows yet: User_<hex xuid>). Accepted XUIDs: the local offline range (CR-L36,

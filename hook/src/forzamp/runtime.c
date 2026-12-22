@@ -77,8 +77,8 @@ int fi_runtime_initialize(unsigned char *game_image, const wchar_t *executable_p
     }
     azimuth_apply_network(bin);
     /* 4.0 (FH3): rows the game may reach before its first request (its web-service provider factories), before it runs, and
-       only while its requests are meant for the ForzaMP server: an Infinity Launcher start (data\forzamp\online.ini) or [hook]
-       Server, with NetMode=Proxy and the network layer written */
+       only while its requests are meant for the ForzaMP server: an Infinity Launcher start (data\forzamp\online.ini), with
+       the network layer written */
     fi_game_map_patches();
     /* 4.0: the QoS echo on 127.0.0.1:3075, on a thread of its own, for a game whose profile has qos_echo */
     fi_qos_echo_start();

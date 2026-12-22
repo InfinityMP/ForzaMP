@@ -880,10 +880,8 @@ int fi_launch_live(void) {
 }
 
 int fi_launch_network_allowed(void) {
-    if (fi_cfg()->launch == FI_LAUNCH_OFFLINE) {
-        return 0; /* OD-118: Play offline: no world, relay, STUN, livery or UDP proof */
-    }
-    return !fi_launch_protocol() || (!fi_launch_suspended() && (launch_state != LAUNCH_ONLINE || fi_launch_live()));
+    /* an offline start (every start but Infinity Launcher's): no world, relay, STUN, livery or UDP proof */
+    return fi_launch_protocol() && !fi_launch_suspended() && (launch_state != LAUNCH_ONLINE || fi_launch_live());
 }
 
 /* "X-Fi-Session: <token>\r\nX-Fi-Hook: <MOD_VERSION>" into `out`: its length, 0 without a live
@@ -1389,9 +1387,13 @@ static int launch_v4_handshake(void) {
             fi_udp_zero(launch_v4_answer, sizeof(launch_v4_answer));
             launch_dev_game[0] = 0;
             if (wait && status == 200 && fi_online_active()) {
-                /* Infinity Launcher's start waits up to 20 s for the seat (account.c); still queued after it */
-                why = "the server is full: still in its queue when the game asked who plays (offline this session; start the "
-                      "game again to queue again)";
+                /* Infinity Launcher's start waits up to 20 s for the seat (account.c); still queued after it: this run plays
+                   offline, and the session keeps the queue place in the background (online_session.c, MOD_ONLINE.md 3.9) */
+                why = fi_online_queue_hold()
+                          ? "the server is full: still in its queue when the game asked who plays (offline this run; the hook "
+                            "keeps the place in the queue)"
+                          : "the server is full: still in its queue when the game asked who plays (offline this session; start "
+                            "the game again to queue again)";
             }
             launch_log("4.0 REFUSED: ", 0, 0, why);
             if (message[0]) launch_log("4.0: the launcher says: ", 0, 0, message);
@@ -1455,6 +1457,8 @@ static int launch_v4_handshake(void) {
     fi_udp_zero(token, sizeof(token));
     if (!online) {
         fi_udp_zero(launch_v4_answer, sizeof(launch_v4_answer));
+        /* seated a moment after the game read its identity: this run plays offline, the seat held for the next start */
+        if (launch_state == LAUNCH_LATE && fi_online_active()) (void)fi_online_queue_hold();
         launch_fail(launch_state == LAUNCH_LATE ? LAUNCH_WHY_LATE : LAUNCH_WHY_TICKET);
         return 0;
     }
@@ -1828,7 +1832,7 @@ void fi_launch_relaunch(unsigned reason) {
 
 /* 4.0: a launcher-protocol start that is neither the launcher's seat nor M1 DEV's environment (cfg.c makes none). */
 static int launch_no_pipe(void) {
-    launch_log("4.0: this build has no launcher pipe (FI_LAUNCH=v1;pipe= is not taken): offline.", 0, 0, "");
+    launch_log("4.0: a launcher start without the seat session (no launcher pipe in this build): offline.", 0, 0, "");
     launch_fail(LAUNCH_WHY_NO_PIPE);
     return 0;
 }
@@ -1930,19 +1934,6 @@ static void launch_v4_overlay(void) {
     CloseHandle(thread);
 }
 
-
-/* OD-118: the launcher's Play offline (FI_LAUNCH=v1;offline) has no session pipe and no Overlay
-   frame, so the launcher names the overlay in the environment instead: FI_OFFLINE_OVERLAY (its full
-   path), FI_OFFLINE_OVERLAY_SHA256 (64 hex) and FI_OFFLINE_UI (the 32-hex nonce of its -ui pipe,
-   served by the launcher for this process). The same SHA-256 check and loader as the Overlay frame;
-   the overlay is told it is an offline session (FI_OVERLAY_OFFLINE). Absent: no overlay, as before. */
-/* 4.0: no overlay from the old launcher's Play offline (its -ui pipe is gone); the headless overlay is H4's. */
-int fi_launch_offline_overlay(void) {
-    if (GetEnvironmentVariableW(L"FI_OFFLINE_OVERLAY", 0, 0)) {
-        launch_log("4.0: FI_OFFLINE_OVERLAY is set but this build loads no overlay for it; no overlay.", 0, 0, "");
-    }
-    return 0;
-}
 
 /* account.c, instead of the Beta account thread: 1 when the thread runs. */
 int fi_launch_start(const wchar_t *bin) {

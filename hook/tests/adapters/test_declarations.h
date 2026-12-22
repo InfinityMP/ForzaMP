@@ -11,7 +11,7 @@ int fi_test_expansions_game(unsigned char *game);
 void fi_test_eo_reset(void);
 int fi_test_carstate_game(unsigned char *game);
 int fi_test_game_ready_install(unsigned char *game);
-void fi_test_cfg_server(const wchar_t *server);
+void fi_test_cfg_network_on(void);
 void fi_test_cfg_set_launch(int kind);
 void fi_test_launch_session(const char *token, int state);
 void fi_test_account_xuid(const char *xuid);

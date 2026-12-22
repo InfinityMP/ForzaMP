@@ -390,6 +390,8 @@ void fi_on_bump(void);
 void fi_on_notice(const char *kind, const char *text, const char *name);
 /* The same with a body line of plain text (a game's name), 0 none. */
 void fi_on_notice_body(const char *kind, const char *text, const char *name, const char *body);
+/* The same with {n} and {total} filled, shown `stay_ms` (0: the kind's own time). */
+void fi_on_notice_count(const char *kind, const char *text, unsigned long long n, unsigned long long total, unsigned stay_ms);
 /* The overlay's routes (fi_online_local): 0 when `route` is not one of them, else the answer's status. */
 int fi_on_overlay_route(const char *verb, const char *route, const char *query, const char *body, size_t n, char *out, size_t cap,
                         size_t *size, unsigned *status);
@@ -408,7 +410,8 @@ typedef enum {
     T_INVITE_PENDING_LIMIT, T_INVITE_NOT_FRIEND, T_INVITE_FAILED, T_INVITE_BARRED, T_INVITE_EXPIRED, T_INVITE_LOBBY_FULL,
     T_INVITE_CLOSED, T_INVITE_JOIN_FAILED, T_PIN_UNKNOWN, T_PIN_DIGITS, T_PIN_FULL, T_PIN_BARRED, T_PIN_GAME, T_PIN_NOT_SERVED,
     T_PIN_IN_PRIVATE, T_PIN_FAILED, T_TOO_MANY, T_MOVE_STARTED, T_MOVE_INVITE, T_MOVE_MANUAL, T_MOVE_IN_EVENT, T_MOVE_NOT_READY,
-    T_MOVE_FAILED, T_LEFT, T_LEFT_SOLO, T_LEFT_MANUAL, T_LEAVE_FAILED, T_NOT_SEATED, T_DECLINE_FAILED, T_TEXT_COUNT
+    T_MOVE_FAILED, T_LEFT, T_LEFT_SOLO, T_LEFT_MANUAL, T_LEAVE_FAILED, T_NOT_SEATED, T_DECLINE_FAILED,
+    T_QUEUE_PLACE, T_QUEUE_SEAT, T_QUEUE_LOST, T_QUEUE_RELEASED, T_TEXT_COUNT
 } FiOnText;
 /* The text in the game's language (lang.c: en or pt-BR), as the inside of a JSON string. */
 const char *fi_on_text(FiOnText id);

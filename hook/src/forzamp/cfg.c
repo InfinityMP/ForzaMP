@@ -13,14 +13,15 @@
 
    [hook] is ours (the table below). [relay] and [launcher] belong to the launcher and are never
    read (OD-208: this PC hosts no world). ExtraOptions' <Azimuth>\FH2_ExtraOptions.ini is never read or written.
+   The network is not a [hook] setting: online only through Infinity Launcher's data\forzamp\online.ini (cfg_launch),
+   offline otherwise. The NetMode and Server keys of older files are no longer read (one CFG: line says so).
 
    The one write: when ForzaMP.cfg has no [hook] (no launcher yet, or a launcher that leaves the
    section to the hook), the ForzaMP keys of hooks up to 0.2.74+fh2online.58, kept in
-   data\bin\FH2_ExtraOptions.ini ([Network] Mode, Server, AutoUpdate; [FreeRoam] Enabled, Direct,
-   World), go into a [hook] section appended to the file (created UTF-16LE with BOM when there is
-   none), in the file's own encoding, through a temporary file and an atomic rename, every byte
-   before it unchanged. Only values that differ from the defaults are written. That INI is then
-   not read again (it is not changed or removed). ExtraOptions' keys in it are never copied. */
+   data\bin\FH2_ExtraOptions.ini ([Network] AutoUpdate; [FreeRoam] Enabled, World), go into a [hook] section appended
+   to the file (created UTF-16LE with BOM when there is none), in the file's own encoding, through a temporary file and
+   an atomic rename, every byte before it unchanged. Only values that differ from the defaults are written. That INI is
+   then not read again (it is not changed or removed). ExtraOptions' keys in it are never copied. */
 #include "forzamp.h"
 #include "online/online.h"
 #include "../core/logging.h"
@@ -28,9 +29,6 @@
 
 #define CFG_MAX_BYTES (64u * 1024u)
 #define CFG_LOG_CAP 4096u
-#define CFG_DEFAULT_SERVER L"https://api.infinity-horizon.com"
-/* The Beta server (deleted, OD-69): older hooks wrote it into every new ForzaMP.cfg as the default. */
-#define CFG_RETIRED_SERVER L"https://infinity.anarqz.dev"
 
 static FiConfig cfg_values;
 static int cfg_migrated; /* this start brought the older hooks' INI over */
@@ -301,8 +299,7 @@ static int cfg_has_section(const wchar_t *section) {
 
 static void cfg_defaults(FiConfig *c) {
     cfg_zero(c, sizeof(*c));
-    c->net_mode = FI_NET_PROXY;
-    wcopy(c->server, ARRAY_COUNT(c->server), CFG_DEFAULT_SERVER, wlen(CFG_DEFAULT_SERVER));
+    c->net_mode = FI_NET_OFF; /* online only through Infinity Launcher's online.ini (cfg_launch) */
     c->auto_update = 1;
     c->freeroam = 1;
     c->carstate = FI_CARSTATE_AUTO;
@@ -366,26 +363,10 @@ static int cfg_bool(const wchar_t *key, const wchar_t *value, int fallback) {
 /* The [hook] values of cfg_text over the defaults in `c`. */
 static void cfg_read_hook(FiConfig *c) {
     wchar_t v[300];
-    if (cfg_lookup(L"hook", L"NetMode", v, ARRAY_COUNT(v), 0)) {
-        if (wequal(v, L"Proxy")) {
-            c->net_mode = FI_NET_PROXY;
-        } else if (wequal(v, L"Capture")) {
-            c->net_mode = FI_NET_CAPTURE;
-        } else if (wequal(v, L"Off")) {
-            c->net_mode = FI_NET_OFF;
-        } else {
-            cfg_invalid(L"NetMode", v, "Proxy");
-        }
-    }
-    if (cfg_lookup(L"hook", L"Server", v, ARRAY_COUNT(v), 0) && v[0]) {
-        if (wequal(v, CFG_RETIRED_SERVER)) {
-            /* the default an older hook wrote, a host that no longer exists: the current default */
-            cfg_note("CFG: [hook] Server is a retired host; using https://api.infinity-horizon.com.\r\n");
-        } else if (cfg_server_ok(v) && wlen(v) < ARRAY_COUNT(c->server)) {
-            wcopy(c->server, ARRAY_COUNT(c->server), v, wlen(v));
-        } else {
-            cfg_invalid(L"Server", v, "https://api.infinity-horizon.com");
-        }
+    if (cfg_lookup(L"hook", L"NetMode", v, ARRAY_COUNT(v), 0) || cfg_lookup(L"hook", L"Server", v, ARRAY_COUNT(v), 0)) {
+        /* the standalone network modes are gone: their values are never read, nor logged */
+        cfg_note("CFG: [hook] NetMode and Server are no longer read: online only through Infinity Launcher's "
+                 "data\\forzamp\\online.ini, offline otherwise.\r\n");
     }
     if (cfg_lookup(L"hook", L"AutoUpdate", v, ARRAY_COUNT(v), 0)) {
         c->auto_update = cfg_bool(L"AutoUpdate", v, 1);
@@ -461,22 +442,7 @@ static void cfg_read_legacy(FiConfig *c, char *migrated, size_t cap) {
             memory_copy(migrated + n_, name, k_ + 1);                                              \
         }                                                                                          \
     } while (0)
-    if (cfg_legacy_value(L"Network", L"Mode", v, ARRAY_COUNT(v))) {
-        int mode = wstarts(v, L"proxy") ? FI_NET_PROXY : wstarts(v, L"capture") ? FI_NET_CAPTURE : FI_NET_OFF;
-        if (mode != c->net_mode) {
-            c->net_mode = mode;
-            CFG_MIGRATED("NetMode");
-        }
-    }
-    if (cfg_legacy_value(L"Network", L"Server", v, ARRAY_COUNT(v)) && v[0] && !wequal(v, L"__SERVER__") &&
-        !wequal(v, c->server)) {
-        if (cfg_server_ok(v) && wlen(v) < ARRAY_COUNT(c->server)) {
-            wcopy(c->server, ARRAY_COUNT(c->server), v, wlen(v));
-            CFG_MIGRATED("Server");
-        } else {
-            cfg_note("CFG: data\\bin\\" FI_WIRE_LEGACY_INI " [Network] Server is not a server address; not migrated.\r\n");
-        }
-    }
+    /* [Network] Mode and Server are not brought over: the network is Infinity Launcher's online.ini alone */
     if (cfg_legacy_value(L"Network", L"AutoUpdate", v, ARRAY_COUNT(v)) && (v[0] == L'0' || wstarts(v, L"off"))) {
         c->auto_update = 0;
         CFG_MIGRATED("AutoUpdate");
@@ -494,29 +460,13 @@ static void cfg_read_legacy(FiConfig *c, char *migrated, size_t cap) {
 #undef CFG_MIGRATED
 }
 
-/* FNV-1a of the [hook] key lines as the hook writes them (each trimmed, then "\n"): the
-   "; hook-written <8 hex>" line says the keys below are still the hook's (cfg_take_installer). */
-static unsigned cfg_keys_hash(const wchar_t *keys, size_t chars) {
-    unsigned hash = 2166136261u;
-    for (size_t i = 0; i < chars; ++i) {
-        if (keys[i] == L'\r') {
-            continue;
-        }
-        hash = (hash ^ (unsigned)keys[i]) * 16777619u;
-    }
-    return hash;
-}
-
-#define CFG_MARK L"; hook-written "
-
 /* The [hook] block for `c` (UTF-16, CRLF; every key that differs from the defaults). */
 static size_t cfg_block(const FiConfig *c, int from_legacy, wchar_t *out, size_t cap) {
     static const wchar_t *const header[] = {
         L"[hook]",
         L"; ForzaMP hook settings. Every key is optional; a missing key uses its default:",
-        L"; NetMode=Proxy (or Capture, Off), Server=https://api.infinity-horizon.com, AutoUpdate=1,",
-        L"; FreeRoam=1, FreeRoamWorld= (host:port), CarState=auto (or off),",
-        L"; Language=auto (or en, pt-BR), Log=1.",
+        L"; AutoUpdate=1, FreeRoam=1, FreeRoamWorld= (host:port), CarState=auto (or off),",
+        L"; Language=auto (or en, pt-BR), Log=1. Online only through Infinity Launcher.",
     };
     static wchar_t keys[1024];
     size_t n = 0, k = 0;
@@ -542,14 +492,6 @@ static size_t cfg_block(const FiConfig *c, int from_legacy, wchar_t *out, size_t
     } while (0)
     FiConfig d;
     cfg_defaults(&d);
-    if (c->net_mode != d.net_mode) {
-        CFG_KEY_LINE(c->net_mode == FI_NET_OFF ? L"NetMode=Off" : c->net_mode == FI_NET_CAPTURE ? L"NetMode=Capture"
-                                                                                              : L"NetMode=Proxy");
-    }
-    if (!wequal(c->server, d.server)) {
-        CFG_KEY(L"Server=");
-        CFG_KEY_LINE(c->server);
-    }
     if (c->auto_update != d.auto_update) {
         CFG_KEY_LINE(L"AutoUpdate=0");
     }
@@ -578,18 +520,6 @@ static size_t cfg_block(const FiConfig *c, int from_legacy, wchar_t *out, size_t
     if (from_legacy) {
         CFG_LINE(L"; that file is not read any more.");
     }
-    /* while the keys are as written, an older ForzaMP installer that sets the server in
-       data\bin\FH2_ExtraOptions.ini is still followed (cfg_take_installer) */
-    wchar_t mark[64];
-    unsigned hash = cfg_keys_hash(keys, k);
-    size_t m = wlen(CFG_MARK);
-    memory_copy(mark, CFG_MARK, m * sizeof(wchar_t));
-    for (int i = 7; i >= 0; --i) {
-        mark[m++] = L"0123456789abcdef"[(hash >> (4 * i)) & 15];
-    }
-    mark[m] = 0;
-    CFG_PUT(out, n, cap, mark);
-    CFG_LINE(L" (keys as the hook wrote them: data\\bin\\" FI_WIRE_LEGACY_INI_W L" [Network] from an older installer still applies)");
     CFG_PUT(out, n, cap, keys);
 #undef CFG_LINE
 #undef CFG_KEY_LINE
@@ -658,150 +588,6 @@ static int cfg_write(int exists, const unsigned char *old, size_t old_size, int 
     return cfg_commit(n, exists);
 }
 
-static void cfg_note_values(const FiConfig *c);
-
-/* ------------------------------------------- an older installer's server */
-/* Installers and updaters up to v0.4.5 (and Install.cmd from their zips, which players keep)
-   set the server in data\bin\FH2_ExtraOptions.ini [Network]; ForzaMP-Update passes on the
-   Server= it finds there. While ForzaMP.cfg's [hook] is still exactly as the hook wrote it (its
-   "; hook-written" line matches its keys) and that INI was written after ForzaMP.cfg, the INI's
-   [Network]/[FreeRoam] keys are taken again and [hook] is written again from them, in place
-   (UTF-16LE files only: the hook's and the launcher's), every other byte as it was. A [hook]
-   edited by hand, or by anything but the hook, is never overwritten. */
-
-/* The first [hook] of cfg_text, [start, end) in characters (its header line up to the next
-   section header, or the end), and whether its "; hook-written" line matches its keys. */
-static int cfg_hook_span(size_t *start, size_t *end, int *pristine) {
-    const wchar_t *p = cfg_text, *found = 0, *mark = 0;
-    unsigned hash = 2166136261u;
-    *pristine = 0;
-    while (*p) {
-        const wchar_t *raw = p;
-        CfgSpan line = {p, p};
-        while (*line.end && *line.end != L'\n' && *line.end != L'\r') {
-            ++line.end;
-        }
-        p = line.end;
-        while (*p == L'\r' || *p == L'\n') {
-            ++p;
-        }
-        cfg_trim(&line);
-        if (line.start < line.end && *line.start == L'[') {
-            if (found) {
-                *end = (size_t)(raw - cfg_text);
-                break;
-            }
-            const wchar_t *close = line.start + 1;
-            while (close < line.end && *close != L']') {
-                ++close;
-            }
-            CfgSpan name = {line.start + 1, close};
-            cfg_trim(&name);
-            if (wequal_n(name.start, (size_t)(name.end - name.start), L"hook")) {
-                found = raw;
-                *start = (size_t)(raw - cfg_text);
-                *end = wlen(cfg_text);
-            }
-            continue;
-        }
-        if (!found || line.start == line.end) {
-            continue;
-        }
-        if (*line.start == L';') {
-            if (!mark && (size_t)(line.end - line.start) >= wlen(CFG_MARK) + 8 && wstarts(line.start, CFG_MARK)) {
-                mark = line.start + wlen(CFG_MARK);
-            }
-            continue;
-        }
-        for (const wchar_t *c = line.start; c < line.end; ++c) {
-            hash = (hash ^ (unsigned)*c) * 16777619u;
-        }
-        hash = (hash ^ (unsigned)L'\n') * 16777619u;
-    }
-    if (!found) {
-        return 0;
-    }
-    if (mark) {
-        unsigned written = 0;
-        int ok = 1;
-        for (int i = 0; i < 8; ++i) {
-            wchar_t c = mark[i];
-            int d = c >= L'0' && c <= L'9' ? c - L'0' : c >= L'a' && c <= L'f' ? c - L'a' + 10 : -1;
-            ok &= d >= 0;
-            written = written << 4 | (unsigned)(d < 0 ? 0 : d);
-        }
-        *pristine = ok && written == hash;
-    }
-    return 1;
-}
-
-static unsigned long long cfg_written_at(const wchar_t *path) {
-    WIN32_FILE_ATTRIBUTE_DATA data;
-    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &data)) {
-        return 0;
-    }
-    return (unsigned long long)data.ftLastWriteTime.dwHighDateTime << 32 | data.ftLastWriteTime.dwLowDateTime;
-}
-
-/* cfg_values were read from a [hook] (cfg_text, `size` bytes in cfg_bytes, `encoding`). */
-static void cfg_take_installer(int encoding, size_t size) {
-    static unsigned char saved[CFG_MAX_BYTES + 2];
-    static wchar_t block[2048];
-    size_t start = 0, end = 0;
-    int pristine;
-    unsigned long long cfg_time = cfg_written_at(cfg_file), legacy_time = cfg_written_at(cfg_legacy);
-    if (!legacy_time || legacy_time <= cfg_time || !cfg_hook_span(&start, &end, &pristine)) {
-        return;
-    }
-    if (!pristine || encoding != FI_CFG_UTF16LE) {
-        cfg_note("CFG: data\\bin\\" FI_WIRE_LEGACY_INI " is newer than ForzaMP.cfg, but [hook] there is not as the "
-                 "hook wrote it: kept as it is (an older installer's server is not taken).\r\n");
-        return;
-    }
-    memory_copy(saved, cfg_bytes, size);
-    int legacy_encoding;
-    size_t legacy_size;
-    if (cfg_decode(cfg_legacy, &legacy_encoding, &legacy_size, "data\\bin\\" FI_WIRE_LEGACY_INI) <= 0) {
-        return;
-    }
-    FiConfig d;
-    char migrated[128];
-    cfg_defaults(&d);
-    cfg_read_legacy(&d, migrated, sizeof(migrated));
-    /* the keys the INI never had stay as [hook] says */
-    d.carstate = cfg_values.carstate;
-    d.language = cfg_values.language;
-    d.log = cfg_values.log;
-    d.encoding = cfg_values.encoding;
-    d.has_hook_section = 1;
-    if (d.net_mode == cfg_values.net_mode && wequal(d.server, cfg_values.server) &&
-        d.auto_update == cfg_values.auto_update && d.freeroam == cfg_values.freeroam &&
-        wequal(d.freeroam_world, cfg_values.freeroam_world)) {
-        return; /* it says what [hook] says */
-    }
-    size_t chars = cfg_block(&d, 1, block, ARRAY_COUNT(block));
-    size_t head = 2 + 2 * start, tail = 2 + 2 * end, n = 0;
-    if (tail > size || head > tail) {
-        return;
-    }
-    memory_copy(cfg_out, saved, head);
-    n = head;
-    for (size_t i = 0; i < chars; ++i) {
-        cfg_out[n++] = (unsigned char)(block[i] & 0xff);
-        cfg_out[n++] = (unsigned char)(block[i] >> 8);
-    }
-    memory_copy(cfg_out + n, saved + tail, size - tail);
-    n += size - tail;
-    int written = cfg_commit(n, 1);
-    memory_copy(&cfg_values, &d, sizeof(d)); /* no struct assignment: no CRT memcpy here */
-    cfg_note(written ? "CFG: data\\bin\\" FI_WIRE_LEGACY_INI " was written after ForzaMP.cfg (an older ForzaMP "
-                       "installer or updater set the server there): [hook] written again from it:"
-                     : "CFG: data\\bin\\" FI_WIRE_LEGACY_INI " was written after ForzaMP.cfg (an older ForzaMP "
-                       "installer or updater); ForzaMP.cfg could not be written, its values are used this session:");
-    cfg_note_values(&cfg_values);
-    cfg_note(".\r\n");
-}
-
 /* ------------------------------------------------------------------ API */
 
 static const char *cfg_encoding_name(int encoding) {
@@ -820,10 +606,6 @@ static const char *cfg_encoding_name(int encoding) {
 }
 
 static void cfg_note_values(const FiConfig *c) {
-    cfg_note(" NetMode=");
-    cfg_note(c->net_mode == FI_NET_PROXY ? "Proxy" : c->net_mode == FI_NET_CAPTURE ? "Capture" : "Off");
-    cfg_note(" Server=");
-    cfg_note_wide(c->server);
     cfg_note(c->auto_update ? " AutoUpdate=1" : " AutoUpdate=0");
     cfg_note(c->freeroam ? " FreeRoam=1" : " FreeRoam=0");
     cfg_note(" FreeRoamWorld=");
@@ -879,7 +661,6 @@ static void cfg_load_files(const wchar_t *root, const wchar_t *bin) {
         cfg_note("):");
         cfg_note_values(&cfg_values);
         cfg_note(".\r\n");
-        cfg_take_installer(encoding, size);
         ReleaseSRWLockExclusive(&cfg_lock);
         return;
     }
@@ -921,89 +702,34 @@ static void cfg_load_files(const wchar_t *root, const wchar_t *bin) {
     ReleaseSRWLockExclusive(&cfg_lock);
 }
 
-/* The 32 hex digits of a launch nonce (either case) into `nonce`: 1 when `hex` is exactly that. */
-static int cfg_nonce(const wchar_t *hex, unsigned char nonce[16]) {
-    for (int i = 0; i < 32; ++i) {
-        wchar_t c = hex[i];
-        int digit = c >= L'0' && c <= L'9' ? c - L'0' : c >= L'a' && c <= L'f' ? c - L'a' + 10
-                                                       : c >= L'A' && c <= L'F' ? c - L'A' + 10
-                                                                                : -1;
-        if (digit < 0) {
-            return 0;
-        }
-        nonce[i / 2] = (unsigned char)(i & 1 ? nonce[i / 2] | digit : digit << 4);
-    }
-    return hex[32] == 0;
-}
-
-/* FI_LAUNCH: the launcher started this game (fi_launcher_core::session::parse_launch_env).
-   - v1;pipe=<32 hex>: the launcher's session (FI_LAUNCH_PROTOCOL): the network layer is on
-     whatever [hook] NetMode and Server say, and goes to the server the launcher's ticket names
-     once launch.c has it (no ticket: offline). The nonce names the pipe.
-   - v1;file=<32 hex> (the native Linux launcher's file handoff, LAU-M7): not in this series, so
-     offline (FI_LAUNCH_FILE).
-   - v1;offline (Play offline), or anything else (FI_LAUNCH_MALFORMED): offline.
-   Offline means no account, cloud or update threads (ONLINE_OFFLINE.md section 5). The value
-   itself (the nonce) is never logged. */
+/* Online only through Infinity Launcher (docs/contracts/MOD_ONLINE.md 1): INFINITY_LAUNCHER=1 and a good
+   <Azimuth>\data\forzamp\online.ini start the hook's own seat session (online/), whose answers launch.c reads in-process.
+   Every other start plays offline, the network layer off: no INFINITY_LAUNCHER=1, no online.ini, or a bad one (fail
+   closed: one CFG: line names the key, never a value). ForzaMP has no launcher of its own, no launch link in the
+   environment and no standalone network mode. */
 static wchar_t cfg_root[PATH_CAPACITY]; /* <Azimuth>, as fi_cfg_load was given it */
 static void cfg_launch(void) {
-    wchar_t value[160];
-    SetLastError(0);
-    DWORD n = GetEnvironmentVariableW(L"FI_LAUNCH", value, ARRAY_COUNT(value));
-    if (!n && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
-        /* Infinity Launcher (docs/contracts/MOD_ONLINE.md 1): INFINITY_LAUNCHER=1 and its settings file
-           (<Azimuth>\data\forzamp\online.ini): online only through the hook's own seat session (online/), whose answers
-           launch.c reads in-process. ForzaMP has no launcher of its own and no local API over a socket. */
-        const char *why = "";
-        if (cfg_root[0] && fi_online_load(cfg_root, &why)) {
-            cfg_values.launch = FI_LAUNCH_PROTOCOL;
-            cfg_values.launch_dev = FI_SEAT_V4;
-            cfg_values.net_mode = FI_NET_PROXY;
-            cfg_note("CFG: started by Infinity Launcher (INFINITY_LAUNCHER=1, data\\forzamp\\online.ini): online only through "
-                     "the hook's own seat session, whatever [hook] NetMode and Server say.\r\n");
-            return;
-        }
-        if (why[0]) {
-            /* fail closed: Infinity Launcher started the game, so a [hook] Server left in the folder is not this start's;
-               offline, as a launch link this hook cannot use */
-            cfg_values.launch = FI_LAUNCH_MALFORMED;
-            cfg_values.net_mode = FI_NET_OFF;
-            cfg_note("CFG: INFINITY_LAUNCHER=1, but ");
-            cfg_note(why);
-            cfg_note(": offline this session.\r\n");
-            return;
-        }
+    const char *why = "";
+    cfg_values.launch = FI_LAUNCH_NONE;
+    cfg_values.launch_dev = FI_SEAT_NONE;
+    cfg_values.net_mode = FI_NET_OFF;
+    if (cfg_root[0] && fi_online_load(cfg_root, &why)) {
+        cfg_values.launch = FI_LAUNCH_PROTOCOL;
+        cfg_values.launch_dev = FI_SEAT_V4;
+        cfg_values.net_mode = FI_NET_PROXY;
+        cfg_note("CFG: started by Infinity Launcher (INFINITY_LAUNCHER=1, data\\forzamp\\online.ini): online only through "
+                 "the hook's own seat session.\r\n");
         return;
     }
-    int fits = n && n < ARRAY_COUNT(value);
-    unsigned char nonce[16];
-    int kind = fits && wequal(value, L"v1;offline")                              ? FI_LAUNCH_OFFLINE
-               : fits && wstarts(value, L"v1;pipe=") && cfg_nonce(value + 8, nonce) ? FI_LAUNCH_PROTOCOL
-               : fits && wstarts(value, L"v1;file=") && cfg_nonce(value + 8, nonce) ? FI_LAUNCH_FILE
-                                                                                    : FI_LAUNCH_MALFORMED;
-    if (kind == FI_LAUNCH_PROTOCOL) {
-        /* 4.0 (the ForzaMP launcher's docs/HOOK.md 3.1, H2): this build has no pipe client, so the old launcher's start
-           plays offline, as a link this hook does not know */
+    if (why[0]) {
         cfg_values.launch = FI_LAUNCH_MALFORMED;
-        cfg_values.net_mode = FI_NET_OFF;
-        cfg_note("CFG: started by a launcher's pipe (FI_LAUNCH=v1;pipe=); this 4.0 build has no launcher pipe: offline "
-                 "this session.\r\n");
+        cfg_note("CFG: INFINITY_LAUNCHER=1, but ");
+        cfg_note(why);
+        cfg_note(": offline this session.\r\n");
         return;
     }
-    cfg_values.launch = kind;
-    if (kind == FI_LAUNCH_PROTOCOL) {
-        memory_copy(cfg_values.launch_nonce, nonce, sizeof(nonce));
-    }
-    cfg_values.net_mode = kind == FI_LAUNCH_PROTOCOL ? FI_NET_PROXY : FI_NET_OFF;
-    cfg_note(kind == FI_LAUNCH_OFFLINE ? "CFG: started by the launcher's Play offline (FI_LAUNCH=v1;offline): offline "
-                                         "this session, whatever [hook] NetMode says.\r\n"
-             : kind == FI_LAUNCH_PROTOCOL
-                 ? "CFG: started by the launcher (FI_LAUNCH, pipe): online only through the launcher's session, "
-                   "whatever [hook] NetMode and Server say.\r\n"
-             : kind == FI_LAUNCH_FILE
-                 ? "CFG: started by the launcher (FI_LAUNCH, file); this hook does not take the launcher's file link "
-                   "yet: offline this session.\r\n"
-                 : "CFG: FI_LAUNCH is set but is not a launch link this hook knows: offline this session.\r\n");
+    cfg_note("CFG: not started by Infinity Launcher (no INFINITY_LAUNCHER=1 with data\\forzamp\\online.ini): offline this "
+             "session.\r\n");
 }
 
 /* The older hooks' log in data\bin (FH2_ExtraOptions.log, .previous.log: ours up to .58, never

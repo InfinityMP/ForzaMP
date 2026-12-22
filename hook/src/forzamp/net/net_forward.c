@@ -93,8 +93,8 @@ static int net_forward_stopped(const NetRequest *request) {
 
 /* Forward to the test server as http://SERVER/<original host + path>. */
 static int net_forward(NetRequest *request, HRESULT *error) {
-    if (net_mode != NET_MODE_PROXY || fi_cfg()->launch == FI_LAUNCH_OFFLINE) {
-        return 0; /* OD-118: never on Play offline */
+    if (net_mode != NET_MODE_PROXY) {
+        return 0; /* never on an offline start (every start but Infinity Launcher's) */
     }
     HINTERNET session = 0, connection = 0, http = 0;
     Buffer path = {0}, headers = {0}, raw = {0};
@@ -378,8 +378,8 @@ static DWORD WINAPI net_forward_thread(void *parameter) {
 int net_forward_bounded(NetRequest *request, HRESULT *error) {
     static volatile LONG inline_logged;
     *error = NET_OFFLINE_ERROR;
-    if (net_mode != NET_MODE_PROXY || fi_cfg()->launch == FI_LAUNCH_OFFLINE) {
-        return 0; /* OD-118: never on Play offline (net_forward says the same) */
+    if (net_mode != NET_MODE_PROXY) {
+        return 0; /* never on an offline start (net_forward says the same) */
     }
     NetForwardJob *job = net_alloc(sizeof(*job));
     HANDLE done = job ? CreateEventW(NULL, TRUE, FALSE, NULL) : 0;

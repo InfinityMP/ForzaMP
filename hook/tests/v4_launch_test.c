@@ -91,7 +91,7 @@ int wmain(int argc, wchar_t **argv) {
     log_to(argv[2]);
     FARPROC load = GetProcAddress(dll, "Fh2TestV4Load");
     if (!load) {
-        /* a build without --v4: classify FI_LAUNCH as DllMain does (no session file is read) */
+        /* a build without --v4: classify the start as DllMain does (no session file is read) */
         IntFn cfg = (IntFn)(void *)need(dll, "Fh2TestCfgLaunch");
         printf("cfg=%d\n", cfg() * 10);
         fflush(stdout);

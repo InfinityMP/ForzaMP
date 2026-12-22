@@ -149,7 +149,7 @@ void azimuth_apply_freeroam(unsigned char *game_image) {
     }
     if (!azimuth_net_proxy_enabled()) {
         fr_enabled = 0;
-        log_append("FREEROAM: off; it needs [hook] NetMode=Proxy.\r\n");
+        log_append("FREEROAM: off; it needs an online start from Infinity Launcher.\r\n");
         return;
     }
     fr_sockets_set_game(game_image);

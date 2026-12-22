@@ -28,15 +28,15 @@ __declspec(dllexport) unsigned Fh2TestNetSuspendedProbe(void) {
     net_http_state = previous_state;
     return !status && !test_http_opens;
 }
-/* tests/offline_network_test.c (OD-118): the launcher's Play offline with every network option on, read by the real start
-   (fi_cfg_load of <root>\ForzaMP.cfg and <bin>\FH2_ExtraOptions.ini; the test program sets FI_LAUNCH=v1;offline first).
+/* tests/offline_network_test.c: a start that is not Infinity Launcher's (no INFINITY_LAUNCHER=1 with a good online.ini) with
+   every old network option on, read by the real start (fi_cfg_load of <root>\ForzaMP.cfg and <bin>\FH2_ExtraOptions.ini).
    0 when nothing can reach a network; else a bit per gate that let something through:
-   1 not classified offline, 2 NetMode not Off (the HTTP hook would be installed), 4 proxy on (events, free roam),
+   1 classified online (a launcher start), 2 the network mode not Off (the HTTP hook would be installed), 4 proxy on (events, free roam),
    16 world/relay/STUN/livery/UDP proof allowed, 32 an identity of the hook's set (none is named),
    256 a game request forwarded (with real WinHTTP: the test's listener is the Server), 512 WinHTTP opened at all (the
    same call again with it spied on). Bits 8 and 128 (AutoUpdate, the GitHub fetch) are retired with the self-update, 64
    (the hook's own call) with the hook's own calls (W12).
-   The backstops are checked with NetMode forced back to Proxy, as if a later setting turned it on. */
+   The backstops are checked with the mode forced back to Proxy, as if a later setting turned it on. */
 static unsigned test_offline_calls(void) {
     unsigned bad = 0;
     static unsigned char fetched[64];
@@ -49,7 +49,7 @@ static unsigned test_offline_calls(void) {
 __declspec(dllexport) unsigned Fh2TestOfflineNetwork(const wchar_t *root, const wchar_t *bin) {
     unsigned bad = 0;
     fi_cfg_load(root, bin);
-    if (fi_cfg()->launch != FI_LAUNCH_OFFLINE) bad |= 1;
+    if (fi_launch_protocol() || fi_cfg()->launch == FI_LAUNCH_PROTOCOL) bad |= 1;
     net_read_settings(root);
     if (net_mode != NET_MODE_OFF) bad |= 2;
     if (azimuth_net_proxy_enabled()) bad |= 4;

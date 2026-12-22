@@ -30,7 +30,11 @@ No game is mapped. Cases:
 - slow-renew: the IdP's sign-in answers after 6 s and the game asks who plays at once: the identity wait of an Infinity
   start (20 s) still goes online; the renewal at ~18 s answered 403 with no code is retried in 30 s, the seat and its
   heartbeats kept, never refused;
-- queued-full: still queued when the 20 s wait ends: offline, with a log line saying the server was full;
+- queued-full: still queued when the 20 s wait ends: offline for the whole run (never closed), with a log line saying the
+  server was full; the place is held in the background: a toast with the place; a heartbeat answered 429 Retry-After 4 is
+  asked again only after 4 s; the place moving twice within 30 s is told once, the last one, 30 s after the first toast; the
+  seat granted: a toast to start the game again (this run stays offline, the seat answer refused); no presence or activity;
+- queued-lost: the held place's session answered 401: a toast saying the place is gone, and nothing more is asked;
 - redirect: every answer is a 307 to another loopback origin: never followed (the target gets nothing: no pin, no bearer);
 - game-refused: GAME_NOT_SERVED at the create: the answer is 409 refused, as in C#, and retried, not refused for good.
 In every case forzamp.log holds no key, token, pin, udpKey or server address on its ONLINE: lines, and no secret at all.
@@ -83,7 +87,10 @@ class Fake(http.server.ThreadingHTTPServer):
         self.boot = "boot-1"
         self.cursor = 1
         self.grant = str(uuid.uuid4())
-        self.queued_until = 0.0    # the session is queued (position 2) until then
+        self.queued_until = 0.0    # the session is queued (at `position`) until then
+        self.position = 2
+        self.limit_next = 0        # the next heartbeat is answered 429 RATE_LIMITED with this Retry-After (seconds)
+        self.limited_at = None     # when it was
         self.gone = False
         self.sid = str(uuid.uuid4())
         self.idp_delay = 0.0       # the IdP's presence answers after this many seconds
@@ -208,6 +215,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(401)
             if s.gone:
                 return self.answer(401)
+            if what == "" and method == "GET" and s.limit_next:
+                data = json.dumps({"error": {"code": "RATE_LIMITED", "message": "synthetic"}}).encode()
+                self.send_response(429)
+                self.send_header("Retry-After", str(s.limit_next))
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                s.limit_next, s.limited_at = 0, time.time()
+                return
             if what == "" and method == "GET":
                 return self.answer(200, self.session(key=False))
             if what == "" and method == "DELETE":
@@ -330,7 +347,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         s = self.server
         queued = time.time() < s.queued_until
         v = {"bootId": s.boot, "sessionId": s.sid, "name": NAME, "game": "fh2", "state": "queued" if queued else "seated",
-             "position": 2 if queued else None, "seatsTotal": 8, "seatsFree": 0 if queued else 3, "queued": 2 if queued else 0,
+             "position": s.position if queued else None, "seatsTotal": 8, "seatsFree": 0 if queued else 3, "queued": 2 if queued else 0,
              "nextPollMs": 1000, "gameBase": "http://127.0.0.1:9", "udpEndpoint": "127.0.0.1:9", "xuid": XUID,
              "profileId": "synthetic-profile", "serverTime": rfc3339()}
         if key:
@@ -365,7 +382,19 @@ class Child:
             self.lines.append((time.time(), line.rstrip("\n")))
 
     def values(self):
-        return dict(l.split("=", 1) for _, l in self.lines if "=" in l and not l.startswith("seat "))
+        return dict(l.split("=", 1) for _, l in self.lines if "=" in l and not l.startswith(("seat ", "toast ")))
+
+    def toasts(self):
+        """The "hold" mode's notice toasts, as they first showed: {"t", "id", "kind", "title"}."""
+        out = []
+        for _, l in list(self.lines):
+            if l.startswith("toast "):
+                head, _, title = l.partition(" title=")
+                fields = dict(p.split("=", 1) for p in head.split()[1:])
+                fields["t"] = int(fields["t"]) / 1000.0
+                fields["title"] = title
+                out.append(fields)
+        return out
 
     def seats(self):
         out = []
@@ -641,25 +670,101 @@ def main():
             f.server_close()
         print("slow-renew".ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
 
-        # ------------------------------------------------------------------ 5. still queued when the game asks: offline
+        # ------------------------------------------------------------------ 5. still queued when the game asks: offline, the
+        #    place held in the background (MOD_ONLINE.md 3.9)
         before = len(problems)
         server = Fake()
         server.audience = server.url
         server.queued_until = time.time() + 3600
-        child, work = start("queued-full", server, "", "game", 1)
-        err = child.finish(60)
+        server.position = 3
+        child, work = start("queued-full", server, "", "hold", 50)
+        try:
+            place = lambda n: [t for t in child.toasts() if t["kind"] == "info" and f"number {n} in the queue" in t["title"]]
+            if not until(lambda: place(3), 45):
+                problems.append(f"queued-full: no toast with the place (3) after the game went offline: {child.toasts()!r}")
+            else:
+                first = place(3)[0]["t"]
+                # Retry-After: the heartbeat answered 429 is asked again only once its 4 s are over
+                server.limit_next = 4
+                if not until(lambda: server.limited_at, 5):
+                    problems.append("queued-full: the held place's heartbeat stopped (no 429 answered)")
+                else:
+                    until(lambda: [c for c in server.seen("GET", "/seat/v1/sessions/") if c[0] > server.limited_at], 10)
+                    after = [c[0] for c in server.seen("GET", "/seat/v1/sessions/") if c[0] > server.limited_at]
+                    if not after or after[0] - server.limited_at < 3.8:
+                        problems.append(f"queued-full: Retry-After 4 not honoured: next heartbeat "
+                                        f"{(after[0] - server.limited_at) if after else None!r} s after the 429")
+                # the place moves twice: told once, the last one, not before the 30 s gap since the first toast
+                server.position = 2
+                time.sleep(2)
+                server.position = 1
+                if not until(lambda: place(1), 40):
+                    problems.append(f"queued-full: the new place (1) was never told: {child.toasts()!r}")
+                else:
+                    gap = place(1)[0]["t"] - first
+                    if gap < 29.5:
+                        problems.append(f"queued-full: the new place was told {gap:.1f} s after the first (want >= 30 s)")
+                if place(2):
+                    problems.append("queued-full: a place that changed again within the gap was told (spam)")
+                # the seat granted: the toast says to start the game again; this run stays offline
+                server.queued_until = 0
+                restart = lambda: [t for t in child.toasts() if t["kind"] == "success" and "start it again from Infinity Launcher"
+                                   in t["title"] and "(held for 3 min)" in t["title"]]
+                if not until(restart, 6):
+                    problems.append(f"queued-full: no toast to start the game again once seated: {child.toasts()!r}")
+                if not until(lambda: child.seats() and child.seats()[-1].get("status") == "409", 3):
+                    problems.append(f"queued-full: the seat answer was not refused for this run once seated: {child.seats()[-3:]!r}")
+                held = [c for c in server.calls if c[1] in ("POST", "PUT") and c[2] in ("/seat/v1/presence",) or "/activity" in c[2]]
+                if held:
+                    problems.append(f"queued-full: presence or activity asked while the place was held: {[c[1:3] for c in held]!r}")
+        finally:
+            err = child.finish(70)
         got = child.values()
         if VERBOSE:
             print("\n".join(l for _, l in child.lines))
         waited = int(got.get("account_wait_ms", "0"))
-        if not 19500 <= waited <= 26000 or got.get("first.live") != "0":
-            problems.append(f"queued-full: account_wait_ms={waited} first.live={got.get('first.live')!r} (want offline after ~20 s)")
+        if not 19500 <= waited <= 26000 or got.get("first.live") != "0" or got.get("after.live") != "0":
+            problems.append(f"queued-full: account_wait_ms={waited} first.live={got.get('first.live')!r} "
+                            f"after.live={got.get('after.live')!r} (want offline after ~20 s, for the whole run)")
+        if child.proc.returncode != 0:
+            problems.append(f"queued-full: the test program exited 0x{child.proc.returncode & 0xffffffff:08x}")
         log = log_checks("queued-full", work, [PIN, KEY, *server.tokens, *server.idp_presences], [server.url[7:]])
-        if "4.0 REFUSED: the server is full: still in its queue when the game asked who plays" not in log:
-            problems.append("queued-full: no log line saying the server was full")
+        for line in ("4.0 REFUSED: the server is full: still in its queue when the game asked who plays (offline this run; "
+                     "the hook keeps the place in the queue)",
+                     "the hook keeps its place in the server's queue",
+                     "a seat is free for the held queue place"):
+            if line not in log:
+                problems.append(f"queued-full: log line missing: {line}")
         server.shutdown()
         server.server_close()
         print("queued-full".ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
+
+        # ------------------------------------------------------------------ 5b. the held place is gone: told, nothing more
+        before = len(problems)
+        server = Fake()
+        server.audience = server.url
+        server.queued_until = time.time() + 3600
+        child, work = start("queued-lost", server, "", "hold", 12)
+        try:
+            if not until(lambda: [t for t in child.toasts() if "number 2 in the queue" in t["title"]], 45):
+                problems.append(f"queued-lost: no toast with the place: {child.toasts()!r}")
+            gone_at = time.time()
+            server.gone = True
+            lost = lambda: [t for t in child.toasts() if t["kind"] == "warning" and "no longer in the server's queue" in t["title"]]
+            if not until(lost, 4):
+                problems.append(f"queued-lost: no toast saying the place is gone: {child.toasts()!r}")
+            time.sleep(4)
+            late = [c for c in server.calls if c[0] > gone_at + 2.5 and c[2].startswith("/seat/")]
+            if late:
+                problems.append(f"queued-lost: the server was still asked after the place was gone: {[c[1:3] for c in late]!r}")
+        finally:
+            child.finish(40)
+        if child.proc.returncode != 0:
+            problems.append(f"queued-lost: the test program exited 0x{child.proc.returncode & 0xffffffff:08x}")
+        log_checks("queued-lost", work, [PIN, KEY, *server.tokens, *server.idp_presences], [server.url[7:]])
+        server.shutdown()
+        server.server_close()
+        print("queued-lost".ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
 
         # ------------------------------------------------------------------ 6. redirects are never followed
         before = len(problems)

@@ -223,8 +223,8 @@ typedef struct {
 #include "../games/registry.h"
 
 /* 4.0: whether the selected game's map rows go in (game_patches.h game_map_patches): the game's requests are meant for the
-   ForzaMP server. `proxy_mode` NetMode=Proxy with the network layer written (azimuth_apply_network turns it off for NetMode=Off,
-   Play offline and a layer it could not write); then either a server is set ([hook] Server) or this is an Infinity Launcher
+   ForzaMP server. `proxy_mode` the network layer on and written (only an Infinity Launcher start turns it on; a layer it
+   could not write is off); then either a server is set already (the test hook's switch) or this is an Infinity Launcher
    start (fi_launch_protocol(): data\forzamp\online.ini taken, whose server only comes with the seat answer,
    after the image is mapped). Until a seat is live the hook forwards nothing (net.c), so the cleartext reaches no one but our
    server. Pure, for tests. */

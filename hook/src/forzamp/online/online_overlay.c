@@ -45,13 +45,14 @@ int fi_on_page_open(void) {
     return open;
 }
 
-void fi_on_notice_body(const char *kind, const char *text, const char *name, const char *body) {
+static void ov_notice_add(const char *kind, const char *text, const char *name, const char *body, unsigned long long n,
+                          unsigned long long total, unsigned stay_ms) {
     FiJw t;
     char title[384];
     jw_init(&t, title, sizeof(title));
-    jw_text(&t, text, name, 0, 0);
+    jw_text(&t, text, name, n, total);
     if (t.over) return;
-    unsigned long long now = GetTickCount64(), stay = fi_on_same(kind, "error") ? 8000u : 6000u;
+    unsigned long long now = GetTickCount64(), stay = stay_ms ? stay_ms : fi_on_same(kind, "error") ? 8000u : 6000u;
     AcquireSRWLockExclusive(&ov_lock);
     if (ov_notice_count == OV_NOTICES_MAX) { /* the oldest goes */
         for (unsigned i = 0; i + 1 < OV_NOTICES_MAX; ++i) memory_copy(&ov_notices[i], &ov_notices[i + 1], sizeof(ov_notices[0]));
@@ -69,6 +70,12 @@ void fi_on_notice_body(const char *kind, const char *text, const char *name, con
     ov_notices[k].expires_at = now + stay;
     ReleaseSRWLockExclusive(&ov_lock);
     fi_on_bump();
+}
+void fi_on_notice_body(const char *kind, const char *text, const char *name, const char *body) {
+    ov_notice_add(kind, text, name, body, 0, 0, 0);
+}
+void fi_on_notice_count(const char *kind, const char *text, unsigned long long n, unsigned long long total, unsigned stay_ms) {
+    ov_notice_add(kind, text, 0, 0, n, total, stay_ms);
 }
 void fi_on_notice(const char *kind, const char *text, const char *name) {
     fi_on_notice_body(kind, text, name, 0);

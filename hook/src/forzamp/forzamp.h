@@ -46,13 +46,13 @@ int fi_launch_car(int car_key, unsigned long long now_ms);
 /* cfg.c: <Azimuth>\ForzaMP.cfg. [hook] is the hook's (PLAN.md "ForzaMP.cfg [hook]"), read
    once at start (and written once, when the section is missing, from the older hooks'
    data\bin\FH2_ExtraOptions.ini). */
-enum { FI_NET_OFF, FI_NET_CAPTURE, FI_NET_PROXY };
+/* The network layer: off, or the game's requests forwarded to the seat's server (Infinity Launcher's start only). */
+enum { FI_NET_OFF, FI_NET_PROXY = 2 };
 enum { FI_CARSTATE_AUTO, FI_CARSTATE_OFF };
 enum { FI_LANG_AUTO, FI_LANG_EN, FI_LANG_PT_BR };
 enum { FI_CFG_NONE, FI_CFG_UTF16LE, FI_CFG_UTF8, FI_CFG_UTF8_BOM, FI_CFG_ANSI };
 typedef struct {
-    int net_mode;             /* NetMode: FI_NET_* (default Proxy) */
-    wchar_t server[256];      /* Server (default https://api.infinity-horizon.com) */
+    int net_mode;             /* FI_NET_*: Proxy only for Infinity Launcher's start (cfg_launch), else Off */
     int auto_update;          /* AutoUpdate 0/1 (1) */
     int freeroam;             /* FreeRoam 0/1 (1) */
     wchar_t freeroam_world[128]; /* FreeRoamWorld host:port ("") */
@@ -61,15 +61,14 @@ typedef struct {
     int log;                  /* Log 0/1 (1) */
     int encoding;             /* FI_CFG_*: how ForzaMP.cfg is written (FI_CFG_NONE: no file) */
     int has_hook_section;     /* the file has [hook] now */
-    int launch;               /* FI_LAUNCH_*: started by the launcher (FI_LAUNCH set) */
-    unsigned char launch_nonce[16]; /* FI_LAUNCH_PROTOCOL: the nonce of v1;pipe= (never logged) */
-    /* FI_SEAT_*: a FI_LAUNCH_PROTOCOL start whose game session is the seat's, without the launcher pipe (launch.c):
-       M1 DEV (OD-254, FI_LAUNCH=v1;dev, the DEV client's environment) or 4.0 (the ForzaMP launcher's local API) */
+    int launch;               /* FI_LAUNCH_*: started by Infinity Launcher (cfg_launch) */
+    /* FI_SEAT_*: a FI_LAUNCH_PROTOCOL start whose game session is the seat's (launch.c): 4.0, the hook's own online session */
     int launch_dev;
 } FiConfig;
 enum { FI_SEAT_NONE, FI_SEAT_DEV, FI_SEAT_V4 };
-/* PROTOCOL: v1;pipe=<nonce>, online through launch.c; every other value plays offline. */
-enum { FI_LAUNCH_NONE, FI_LAUNCH_OFFLINE, FI_LAUNCH_PROTOCOL, FI_LAUNCH_MALFORMED, FI_LAUNCH_FILE };
+/* PROTOCOL: Infinity Launcher's start with a good online.ini, online through launch.c; MALFORMED: INFINITY_LAUNCHER=1 with a bad
+   online.ini (offline); NONE: any other start (offline). */
+enum { FI_LAUNCH_NONE, FI_LAUNCH_PROTOCOL = 2, FI_LAUNCH_MALFORMED };
 void fi_cfg_load(const wchar_t *root, const wchar_t *bin);
 const FiConfig *fi_cfg(void);
 const wchar_t *fi_cfg_path(void);
@@ -99,10 +98,10 @@ void azimuth_apply_network(const wchar_t *directory);
    azimuth_apply_network, only while the game's requests are meant for the ForzaMP server */
 void fi_game_map_patches(void);
 
-/* net.c: NetMode=Proxy with the network layer written. */
+/* net.c: the network layer on (Infinity Launcher's start) and written. */
 int azimuth_net_proxy_enabled(void);
 
-/* launch.c: the launcher's session (FI_LAUNCH=v1;pipe=<nonce>, ONLINE_OFFLINE.md section 3). */
+/* launch.c: 1 on Infinity Launcher's start (cfg.c cfg_launch: INFINITY_LAUNCHER=1 and a good data\forzamp\online.ini). */
 int fi_launch_protocol(void);
 /* M1 DEV (OD-254, DEV builds only) and 4.0 (FI_V4): 1 for a start whose game session is the seat's (FI_LAUNCH=v1;dev:
    the DEV client's environment; 4.0: the ForzaMP launcher's POST /local/v1/seat), no launcher pipe.
@@ -127,9 +126,7 @@ unsigned fi_lapi_send(const wchar_t *method, const wchar_t *path, const char *bo
 int fi_lapi_overlay(wchar_t *path, size_t path_cap);
 /* Starts the launch thread (account.c, instead of the Beta account thread): 1 when it runs. */
 int fi_launch_start(const wchar_t *bin);
-/* launch.c (OD-118): the overlay named for the launcher's Play offline (FI_OFFLINE_OVERLAY*); 1 when loading. */
-int fi_launch_offline_overlay(void);
-/* offline_identity.c (OD-118): the launcher's Play offline profile, FI_OFFLINE_XUID/FI_OFFLINE_GAMERTAG; 1 when valid. */
+/* offline_identity.c (OD-118): an offline profile named by the launcher, FI_OFFLINE_XUID/FI_OFFLINE_GAMERTAG; 1 when valid. */
 int fi_offline_identity(const wchar_t *xuid, const wchar_t *gamertag, unsigned long long *value);
 /* The game asked who plays before the handshake ended: 1 when the session is now offline for
    good, 0 when it went online in that same moment. */

@@ -63,12 +63,10 @@ const FiGameOps *fi_game_ops(void) {
     return &test_game_ops;
 }
 static FiConfig test_config;
-/* launch.c (a start without the launcher here: no forzamp.toml) */
+/* launch.c: a start without the launcher, but for the cases that play Infinity Launcher's start whose seat did not come */
+static int test_protocol;
 int fi_launch_protocol(void) {
-    return 0;
-}
-int fi_launch_offline_overlay(void) {
-    return 0;
+    return test_protocol;
 }
 int fi_launch_start(const wchar_t *bin) {
     (void)bin;
@@ -110,7 +108,7 @@ static int fails;
         }                                                                                          \
     } while (0)
 
-/* OD-239 8 (owner, 2026-12-04): the offline identity (Play offline, or an online start's fallback) asks for the Azimuth save
+/* OD-239 8 (owner, 2026-12-04): the offline identity (an online start's fallback) asks for the Azimuth save
    rows before the game reads its identity. There is one kind of profile, the player's own Azimuth profile (no modes). */
 static int fallback(void) {
     SetEnvironmentVariableW(L"FI_OFFLINE_XUID", L"2533274790395905"); /* 0x9000000000001, the local offline range */
@@ -127,21 +125,29 @@ int main(int argc, char **argv) {
         fallback();
         return 3; /* not reached */
     }
-    if (argc > 1 && !strcmp(argv[1], "offline-refused")) {
-        /* Play offline (account_apply_offline): the rows are asked for before the getters exist; refused, the game ends */
-        fallback(); /* sets the environment (the rows still written here) */
+    if (argc > 1 && !strcmp(argv[1], "infinity-no-identity")) {
+        /* Infinity Launcher's start, no seat in time and no profile named, rows that would be refused: never closed, since
+           Azimuth's own offline profile needs no rows (account_info_test.py expects exit 0) */
+        test_protocol = 1;
         azimuth_save_result = -1;
-        account_apply_offline();
-        return 3; /* not reached */
+        account_require_identity();
+        return azimuth_save_calls == 0 && account_active == 0 ? 0 : 4;
     }
-    if (argc > 1 && !strcmp(argv[1], "offline-no-rows")) {
-        /* Play offline on a game with no rows (none today): the rows' answer is 0, the start goes on (the stub host has no
-           getters, so it then refuses the identity, 0x46490005, never the save's 0x46490006) */
-        azimuth_save_result = 0;
-        fallback();
-        account_apply_offline();
-        return 3;
+    /* Infinity Launcher's start whose seat did not come in time (the server full, the place still queued), no profile named:
+       never closed; the game plays Azimuth's own offline profile as a start without the launcher does (no rows), says so once */
+    test_protocol = 1;
+    test_log[0] = 0;
+    azimuth_save_calls = 0;
+    account_active = 0;
+    account_require_identity();
+    account_require_identity();
+    CHECK(account_active == 0 && azimuth_save_calls == 0 && strstr(test_log, "Azimuth's own offline profile") != 0);
+    {
+        const char *line = strstr(test_log, "Azimuth's own offline profile");
+        CHECK(line && !strstr(line + 1, "Azimuth's own offline profile"));
     }
+    test_protocol = 0;
+    account_fallback_state = 0;
     /* the identity asks for the rows once */
     CHECK(fallback() == 1 && azimuth_save_calls == 1 && account_active == 1);
     /* a game with no rows: asked, and the identity is set all the same */
@@ -157,7 +163,7 @@ int main(int argc, char **argv) {
     SetEnvironmentVariableW(L"FI_OFFLINE_GAMERTAG", 0);
     account_active = 0;
 
-    /* W12: a start without the launcher ([hook] NetMode=Proxy and a Server alike: no forzamp.toml) sets no identity of
+    /* W12: a start without the launcher (no good online.ini, whatever ForzaMP.cfg says) sets no identity of
        the hook's, so the game plays Azimuth's own offline profile, and says so once */
     test_log[0] = 0;
     test_config.launch = FI_LAUNCH_NONE;

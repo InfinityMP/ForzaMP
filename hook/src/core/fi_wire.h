@@ -57,7 +57,7 @@
 
 /* ------------------------------------------------------------ what older hooks left on disk */
 /* The hooks up to FI_WIRE_LEGACY_VERSION kept their settings in <Azimuth>\data\bin\<stem>.ini (cfg.c brings its keys
-   into ForzaMP.cfg once, and follows an older installer's server there) and their log in <stem>.log (cfg.c renames it).
+   into ForzaMP.cfg once) and their log in <stem>.log (cfg.c renames it).
    That folder is Azimuth's, shared by every title it runs, so these are the same for every game. */
 #define FI_WIRE_WIDE_(text) L##text
 #define FI_WIRE_WIDE(text) FI_WIRE_WIDE_(text)

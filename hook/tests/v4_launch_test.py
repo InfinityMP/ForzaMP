@@ -6,7 +6,7 @@ Builds the test hook and tests/v4_launch_test.c, serves a fake launcher local AP
 or server. Checked:
 - no FI_LAUNCH + the session file is a launcher start (cfg 22: PROTOCOL, seat kind 4.0), network proxy, and the map rows
   (FH3's cleartext web services, the FH3 list W1) go in although no server is known yet; without the
-  session file they go in only with [hook] Server (the default: the official server), never with NetMode=Off;
+  session file the start is offline (network off, no map rows), whatever an old [hook] NetMode or Server says;
 - "seated" goes online with the answer's identity (xuid, name: the getters' identity) and gameBase; game requests
   carry X-Fi-Session, X-Fi-Hook and X-Fi-Game;
 - a forwarded game request reaches {gameBase}/{original host}/{path} with X-Fi-Session, X-Fi-Game, X-Fi-Hook,
@@ -324,17 +324,21 @@ def main():
                 problems.append(f"{name}: the launcher's message is not logged")
             print(name.ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
 
-        # 4. no session file: not a launcher start
+        # 4. no session file: not a launcher start, so offline: the network off and FH3's map rows never go in (the game
+        #    keeps its encrypted web services)
         name, before = "no-session-file", len(problems)
         v, log = child(name, [lambda: seated(game_base)], toml=False)
         expect(name, v, "cfg", "0")
-        expect(name, v, "map_rows", "1")  # not a launcher start, but [hook] Server (the default, the official server) is set
+        expect(name, v, "net", "0")
+        expect(name, v, "map_rows", "0")
         expect(name, v, "started", "0")
         print(name.ljust(24), "ok" if len(problems) == before else "FAIL", flush=True)
 
-        # 4b. NetMode=Off, no session file: FH3's map rows never go in (the game keeps its encrypted web services)
-        name, before = "netmode-off", len(problems)
-        v, log = child(name, [lambda: seated(game_base)], toml=False, cfg="[hook]\nNetMode=Off\n")
+        # 4b. an old ForzaMP.cfg naming a server ([hook] NetMode=Proxy, Server), no session file: still offline (there is no
+        #     standalone network mode)
+        name, before = "old-hook-server", len(problems)
+        v, log = child(name, [lambda: seated(game_base)], toml=False,
+                       cfg=f"[hook]\nNetMode=Proxy\nServer=http://127.0.0.1:{base.server_address[1]}\n")
         expect(name, v, "cfg", "0")
         expect(name, v, "net", "0")
         expect(name, v, "map_rows", "0")

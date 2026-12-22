@@ -4,7 +4,8 @@
    launcher's SeatSession, Launcher.Session/Lobby/Activity and IdentityApi did, in the hook.
    - The session thread: the Identity Provider's presence and identity tokens, the game session (create, heartbeat at the
      server's nextPollMs, a fresh identity before the token ends, restarts by bootId, lapses, the queue), the server presence
-     the roster needs, the game's activity mode, the idle release.
+     the roster needs, the game's activity mode, the idle release, and the queue place held while the game plays offline
+     (fi_online_queue_hold: its toasts, the seat kept for the next start).
    - The roster thread: GET /seat/v1/lobby as a long poll while the session is seated, so the player's lobby seat (the server's
      placement, a Road Trip or car meet move) is in the next seat answer within a second.
    - fi_online_local: the local API routes launch.c asks, answered in-process with the C# launcher's JSON (lapi.c).
@@ -29,6 +30,14 @@
 #define ON_FIRST_ASK_MS 180000ull /* before the game's first ask, the session is kept this long */
 #define ON_STATE_FRESH_MS 30000ull /* GameStates.Stale */
 #define ON_ACTIVITY_GAP_MS 2000ull /* SeatSession.ActivityMinGap */
+/* The queue place held while the game plays offline (fi_online_queue_hold, MOD_ONLINE.md 3.9). The polls are the heartbeat's
+   own (the server's nextPollMs, Retry-After honoured); these only pace what the player is told and how long a granted seat
+   waits for the next start of the game. */
+#define ON_QUEUE_TOAST_GAP_MS 30000ull   /* a new place is told at most this often (the last change once the gap is over) */
+#define ON_QUEUE_TOAST_STAY_MS 8000u     /* how long a place toast shows */
+#define ON_QUEUE_SEAT_HOLD_MS 180000ull  /* a seat granted to the held place waits this long for the next start, then goes */
+#define ON_QUEUE_SEAT_TOAST_MS 60000ull  /* the "start the game again" toast again this often while the seat waits */
+#define ON_QUEUE_SEAT_STAY_MS 15000u     /* how long that toast shows */
 
 /* the failure kinds and OnFailure: online_internal.h */
 
@@ -56,6 +65,7 @@ static char on_state_game[20], on_state_mode[16];
 static unsigned long long on_state_at;
 static int on_asked;
 static unsigned long long on_asked_at;
+static int on_hold; /* fi_online_queue_hold: the game plays offline, the session keeps the queue place */
 
 /* The session thread's own. */
 static char on_game[20]; /* X-Fi-Game */
@@ -66,6 +76,8 @@ static char on_body[ON_BODY_MAX], on_request[ON_TOKEN_MAX + 256];
 static char on_sent_mode[16], on_refused_mode[16];
 static unsigned long long on_activity_at;
 static int on_activity_unserved, on_unstable;
+static int on_hold_told;                                  /* a place toast was shown */
+static unsigned long long on_hold_told_place, on_hold_told_at, on_hold_seat_at, on_hold_seat_told_at;
 
 /* -------------------------------------------------------------------------------------------- text */
 typedef struct {
@@ -778,7 +790,16 @@ static void on_heartbeat(void) {
                     "from Infinity Launcher.";
     }
     fi_udp_zero(on_body, sizeof(on_body));
-    if (f.kind == ON_GONE) {
+    AcquireSRWLockShared(&on_lock);
+    int hold = on_hold;
+    ReleaseSRWLockShared(&on_lock);
+    if (hold && (f.kind == ON_GONE || f.kind == ON_REFUSED || f.kind == ON_GAME)) {
+        /* the held place is gone (taken over, expired, or refused): nothing more is asked of the server this process */
+        on_log_failure("the queue place held for the next start is gone", status, &f);
+        on_drop_session();
+        fi_on_notice("warning", fi_on_text(T_QUEUE_LOST), 0);
+        on_refuse("The queue place is gone. Start the game again from Infinity Launcher to queue again.");
+    } else if (f.kind == ON_GONE) {
         on_log_failure("the game session ended on the server (taken over elsewhere, or ended by its host)", status, &f);
         on_drop_session();
         on_refuse(f.message);
@@ -796,9 +817,18 @@ static void on_heartbeat(void) {
         ReleaseSRWLockExclusive(&on_lock);
         on_next_poll = now + 5000u;
     } else {
-        if (!on_unstable) on_log_failure("the heartbeat did not reach the server; retrying", status, &f);
-        on_unstable = 1;
-        on_next_poll = now + (f.seconds ? (f.seconds < 60u ? f.seconds : 60u) * 1000ull : 5000ull);
+        unsigned wait = f.seconds ? (f.seconds < 60u ? f.seconds : 60u) : 5u;
+        if (f.kind == ON_LIMITED) {
+            char seconds[16];
+            OnOut s = {seconds, sizeof(seconds), 0, 0};
+            seconds[0] = 0;
+            out_u64(&s, wait);
+            on_log("the server limits the heartbeat: the next one in ", seconds, " s (Retry-After).");
+        } else if (!on_unstable) {
+            on_log_failure("the heartbeat did not reach the server; retrying", status, &f);
+            on_unstable = 1;
+        }
+        on_next_poll = now + (unsigned long long)wait * 1000ull;
     }
 }
 
@@ -979,6 +1009,47 @@ static DWORD on_session_exit(void) {
 
 static DWORD WINAPI on_roster_thread(void *unused);
 
+/* The held queue place (on_hold), after each poll: the place told when it changes (at most every ON_QUEUE_TOAST_GAP_MS), and a
+   seat granted to it told as "start the game again" (the identity a running game read cannot change: launch.c), kept
+   ON_QUEUE_SEAT_HOLD_MS for that next start (whose create, for the same name, takes this session's seat over), then released
+   to the next player. */
+static void on_queue_tick(unsigned long long now) {
+    AcquireSRWLockShared(&on_lock);
+    int have = on_s.have, seated = on_s.seated, has_place = on_s.has_position;
+    unsigned long long place = on_s.position;
+    ReleaseSRWLockShared(&on_lock);
+    if (!have) return;
+    if (seated) {
+        if (!on_hold_seat_at) {
+            on_hold_seat_at = now;
+            on_hold_seat_told_at = 0;
+            on_log("a seat is free for the held queue place: it waits 3 minutes for the game to start again from Infinity "
+                   "Launcher (this run plays offline).", "", "");
+        }
+        if (now - on_hold_seat_at >= ON_QUEUE_SEAT_HOLD_MS) {
+            on_log("the game did not start again in time: the seat goes to the next player in the queue.", "", "");
+            on_end_session(ON_TIMEOUT_MS);
+            fi_on_notice("warning", fi_on_text(T_QUEUE_RELEASED), 0);
+            on_refuse("The seat held for the next start was released. Start the game again from Infinity Launcher to queue again.");
+            return;
+        }
+        if (!on_hold_seat_told_at || now - on_hold_seat_told_at >= ON_QUEUE_SEAT_TOAST_MS) {
+            unsigned long long left = ON_QUEUE_SEAT_HOLD_MS - (now - on_hold_seat_at);
+            fi_on_notice_count("success", fi_on_text(T_QUEUE_SEAT), (left + 59999ull) / 60000ull, 0, ON_QUEUE_SEAT_STAY_MS);
+            on_hold_seat_told_at = now;
+        }
+        return;
+    }
+    if (on_hold_seat_at) on_log("the seat held for the next start was lost; back in the queue.", "", "");
+    on_hold_seat_at = 0;
+    if (!has_place || !place || (on_hold_told && place == on_hold_told_place)) return;
+    if (on_hold_told && now - on_hold_told_at < ON_QUEUE_TOAST_GAP_MS) return; /* told once the gap is over, if still new */
+    fi_on_notice_count("info", fi_on_text(T_QUEUE_PLACE), place, 0, ON_QUEUE_TOAST_STAY_MS);
+    on_hold_told = 1;
+    on_hold_told_place = place;
+    on_hold_told_at = now;
+}
+
 static DWORD WINAPI on_session_thread(void *unused) {
     (void)unused;
     on_log("Infinity Launcher started the game: the hook signs in, takes the seat and follows the lobby seat itself.", "", "");
@@ -995,12 +1066,13 @@ static DWORD WINAPI on_session_thread(void *unused) {
     for (;;) {
         if (on_stopped) return on_session_exit();
         AcquireSRWLockShared(&on_lock);
-        int refused = on_refused[0] != 0, have = on_s.have, seated = on_s.seated, asked = on_asked;
+        int refused = on_refused[0] != 0, have = on_s.have, seated = on_s.seated, asked = on_asked, hold = on_hold;
         unsigned long long asked_at = on_asked_at;
         ReleaseSRWLockShared(&on_lock);
         if (refused) return on_session_exit(); /* nothing more is asked this process */
         unsigned long long now = GetTickCount64();
-        int wanted = asked ? now - asked_at < ON_IDLE_MS : now - on_begun_at < ON_FIRST_ASK_MS;
+        /* a held queue place is wanted whatever the game asks (it plays offline and asks no more) */
+        int wanted = hold || (asked ? now - asked_at < ON_IDLE_MS : now - on_begun_at < ON_FIRST_ASK_MS);
         if (!wanted) {
             if (have) {
                 on_log("the game stopped asking for its seat; the seat is released.", "", "");
@@ -1020,11 +1092,20 @@ static DWORD WINAPI on_session_thread(void *unused) {
         seated = on_s.seated;
         ReleaseSRWLockShared(&on_lock);
         if (have) on_renew();
-        if (have && seated) {
+        if (have && seated && !hold) {
             on_presence_sign_in();
             on_report_mode();
         } else {
-            on_forget_mode(); /* a lapsed or queued seat: the server cleared the mode */
+            on_forget_mode(); /* a lapsed or queued seat: the server cleared the mode (held: this run plays offline) */
+        }
+        if (hold) {
+            if (!have) {
+                /* no session to hold any more (dropped): nothing more to ask */
+                fi_on_notice("warning", fi_on_text(T_QUEUE_LOST), 0);
+                on_refuse("The queue place is gone. Start the game again from Infinity Launcher to queue again.");
+                continue;
+            }
+            on_queue_tick(GetTickCount64());
         }
         on_nap(250);
     }
@@ -1139,7 +1220,7 @@ static DWORD WINAPI on_roster_thread(void *unused) {
     int has_cursor = 0, last_seat = -1;
     while (!on_stopped) {
         AcquireSRWLockShared(&on_lock);
-        int refused = on_refused[0] != 0, seated = on_s.have && on_s.seated;
+        int refused = on_refused[0] != 0, seated = on_s.have && on_s.seated && !on_hold; /* held: this run plays offline */
         on_copy(token, sizeof(token), on_presence, text_length(on_presence));
         ReleaseSRWLockShared(&on_lock);
         if (refused) break;
@@ -1239,7 +1320,7 @@ static DWORD WINAPI on_roster_thread(void *unused) {
 int fi_on_presence(char *out, size_t cap) {
     out[0] = 0;
     AcquireSRWLockShared(&on_lock);
-    int ok = on_s.have && on_s.seated && on_presence[0] && !on_refused[0];
+    int ok = on_s.have && on_s.seated && !on_hold && on_presence[0] && !on_refused[0];
     if (ok) on_copy(out, cap, on_presence, text_length(on_presence));
     ReleaseSRWLockShared(&on_lock);
     return ok && out[0];
@@ -1302,7 +1383,7 @@ int fi_on_stopped(void) {
 }
 int fi_on_seated(void) {
     AcquireSRWLockShared(&on_lock);
-    int seated = on_s.have && on_s.seated && !on_refused[0];
+    int seated = on_s.have && on_s.seated && !on_hold && !on_refused[0];
     ReleaseSRWLockShared(&on_lock);
     return seated;
 }
@@ -1388,6 +1469,19 @@ int fi_online_active(void) {
     return on_started != 0;
 }
 
+int fi_online_queue_hold(void) {
+    if (!on_started || on_stopped) return 0;
+    AcquireSRWLockExclusive(&on_lock);
+    int ok = !on_refused[0] && on_s.have;
+    if (ok) on_hold = 1;
+    ReleaseSRWLockExclusive(&on_lock);
+    if (ok) {
+        on_log("the game plays offline this run; the hook keeps its place in the server's queue (a seat then needs the game "
+               "started again from Infinity Launcher).", "", "");
+    }
+    return ok;
+}
+
 void fi_online_end(void) {
     if (!on_started || InterlockedExchange(&on_stopped, 1)) return;
     AcquireSRWLockExclusive(&on_lock);
@@ -1431,6 +1525,11 @@ static unsigned on_seat_answer(char *out, size_t cap, size_t *size) {
     on_asked_at = GetTickCount64();
     if (on_refused[0]) {
         on_copy(message, sizeof(message), on_refused, text_length(on_refused));
+        status = 409;
+    } else if (on_hold && on_s.have && on_s.seated) {
+        /* the seat granted to the held place is the next start's: this run plays offline */
+        static const char held[] = "This run plays offline: start the game again from Infinity Launcher to take the seat.";
+        on_copy(message, sizeof(message), held, sizeof(held) - 1);
         status = 409;
     } else if (!on_s.have || (!on_s.seated && on_busy[0])) {
         /* SeatSession.Answer: seated wins; queued only while nothing is being retried */

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-only; see LICENSE and NOTICE.
 // The tests' stand-in for the hook's lapi_send: the overlay asks the hook in-process, so these hosts answer for it by forwarding
-// each request over loopback HTTP to the fixture server (tests/v4_toasts/common.py FixtureLauncher), with the fixture's bearer
-// token. Test code only: the overlay itself has no HTTP client.
+// each request over loopback HTTP to a fixture server, with the fixture's bearer token (the hosts' drawing modes; run_all.py
+// runs only their --selftest). Test code only: the overlay itself has no HTTP client.
 #pragma once
 
 #include <windows.h>

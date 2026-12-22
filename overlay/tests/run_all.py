@@ -1,9 +1,6 @@
 """Run the overlay's console tests, one result line each, then "TOTAL n/m passed": the unit tests of the headers the overlay
 compiles (ui_frames_test.cpp), the overlay build itself (build.ps1 -Release), and the stand-in hosts'
 --selftest (the toast and overlay-page models' parsers; no DLL, no window, no network).
-
-The end-to-end tests (v4_toasts/v4_toasts_test.py, v4_overlay/v4_overlay_test.py) are not run here: they need a D3D12 GPU, a
-desktop, the built ForzaMP launcher and (v4_overlay) SendInput on the desktop; run them by hand.
 Usage: python -I overlay/tests/run_all.py <out.txt> [<work dir>]   (MSVC as build.ps1 finds it)"""
 import pathlib, subprocess, sys, tempfile, time
 

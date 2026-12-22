@@ -1,7 +1,7 @@
 #include "../test_declarations.h"
 #include "../../../src/forzamp/cfg.c"
-/* tests/net_tier_test.c: the defaults with this Server (NetMode=Proxy). */
-/* tests/launch_test.c, capture_test.c: FI_LAUNCH as DllMain classifies it (no files read). */
+/* tests/v4_launch_test.c (a build without --v4): the start as DllMain classifies it (INFINITY_LAUNCHER and online.ini; no
+   ForzaMP.cfg read). */
 __declspec(dllexport) int Fh2TestCfgLaunch(void) {
     AcquireSRWLockExclusive(&cfg_lock);
     cfg_launch();
@@ -9,12 +9,16 @@ __declspec(dllexport) int Fh2TestCfgLaunch(void) {
     return cfg_values.launch;
 }
 
-void fi_test_cfg_server(const wchar_t *server) {
+/* Test-only (never in the shipped hook): the network layer on, as on Infinity Launcher's start, for the tests that drive it
+   against a local server without a seat session (net/net.c Fh2TestNetSetup). */
+void fi_test_cfg_network_on(void) {
+    AcquireSRWLockExclusive(&cfg_lock);
     cfg_defaults(&cfg_values);
-    wcopy(cfg_values.server, ARRAY_COUNT(cfg_values.server), server, wlen(server));
+    cfg_values.net_mode = FI_NET_PROXY;
+    ReleaseSRWLockExclusive(&cfg_lock);
 }
 
-/* tests/net_tier_test.c: the start's FI_LAUNCH kind as cfg_launch would classify it (FI_LAUNCH_PROTOCOL: a launcher start). */
+/* tests/net_tier_test.c: the start's kind as cfg_launch would classify it (FI_LAUNCH_PROTOCOL: Infinity Launcher's start). */
 void fi_test_cfg_set_launch(int kind) {
     AcquireSRWLockExclusive(&cfg_lock);
     cfg_values.launch = kind;

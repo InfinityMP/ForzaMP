@@ -1,6 +1,6 @@
 /* ForzaMP hook, GPL-3.0-or-later (see LICENSE). */
-/* The network layer's settings (net_config.h): [hook] NetMode and Server as cfg.c read them, the launcher
-   ticket's server, the capture file's path, and whether the selected game's map rows go in. */
+/* The network layer's settings (net_config.h): the start's mode as cfg.c decided it, the seat's server, the capture
+   file's path, and whether the selected game's map rows go in. */
 #include "net_config.h"
 #include "../forzamp.h"
 #include "../../core/support.h"
@@ -11,7 +11,7 @@
 int net_mode;
 wchar_t net_server_host[256];
 INTERNET_PORT net_server_port = 8081;
-int net_server_secure; /* https:// in [hook] Server */
+int net_server_secure; /* https:// in the seat's gameBase */
 wchar_t net_log_path[PATH_CAPACITY];
 
 int azimuth_net_proxy_enabled(void) {
@@ -20,54 +20,13 @@ int azimuth_net_proxy_enabled(void) {
 
 /* ----------------------------------------------------------------- setup */
 
-/* ForzaMP.cfg [hook] NetMode and Server (cfg.c, read at start). */
+/* The start's network mode (cfg.c cfg_launch): Proxy only for Infinity Launcher's start, whose server the seat answer names
+   later (launch.c, azimuth_net_set_launch_server); every other start is off. There is no server of [hook]'s own. */
 void net_read_settings(const wchar_t *directory) {
     const FiConfig *config = fi_cfg();
-    net_mode = config->net_mode == FI_NET_PROXY     ? NET_MODE_PROXY
-               : config->net_mode == FI_NET_CAPTURE ? NET_MODE_CAPTURE
-                                                    : NET_MODE_OFF;
-    /* OD-118: cfg_launch already turns the network off for Play offline, whatever [hook] NetMode says; kept here too,
-       so no later setting can turn it back on (the game's requests get Azimuth's own offline answer). */
-    if (config->launch == FI_LAUNCH_OFFLINE) {
-        net_mode = NET_MODE_OFF;
-    }
-    const wchar_t *server = config->server;
+    net_mode = config->net_mode == FI_NET_PROXY && fi_launch_protocol() ? NET_MODE_PROXY : NET_MODE_OFF;
+    net_server_host[0] = 0;
     net_server_secure = 0;
-    if (wide_starts_ignore_case(server, wide_length(server), L"http://")) {
-        server += 7;
-    } else if (wide_starts_ignore_case(server, wide_length(server), L"https://")) {
-        server += 8;
-        net_server_secure = 1;
-        net_server_port = INTERNET_DEFAULT_HTTPS_PORT;
-    }
-    size_t length = 0, colon = (size_t)-1;
-    while (server[length] && server[length] != L'/') {
-        if (server[length] == L':') {
-            colon = length;
-        }
-        ++length;
-    }
-    size_t host_length = colon == (size_t)-1 ? length : colon;
-    if (!host_length || host_length >= ARRAY_COUNT(net_server_host)) {
-        memory_copy(net_server_host, L"127.0.0.1", sizeof(L"127.0.0.1"));
-    } else {
-        memory_copy(net_server_host, server, host_length * sizeof(wchar_t));
-        net_server_host[host_length] = 0;
-    }
-    if (colon != (size_t)-1) {
-        unsigned port = 0;
-        for (size_t i = colon + 1; i < length && server[i] >= L'0' && server[i] <= L'9'; ++i) {
-            port = port * 10 + (unsigned)(server[i] - L'0');
-        }
-        if (port && port < 65536) {
-            net_server_port = (INTERNET_PORT)port;
-        }
-    }
-    if (fi_launch_protocol()) {
-        /* a launcher start: the server is the one the ticket names (launch.c), never [hook] Server */
-        net_server_host[0] = 0;
-        net_server_secure = 0;
-    }
     if (!path_join(net_log_path, directory, NET_LOG_NAME)) {
         net_log_path[0] = 0;
     }
@@ -75,7 +34,7 @@ void net_read_settings(const wchar_t *directory) {
 
 /* The launcher ticket's server (launch.c, before the session goes live): https://host[:port],
    or in a development build http://127.0.0.1:port. A path after the host is not used (game
-   requests go to /<original host and path>, as with [hook] Server). */
+   requests go to /<original host and path>). */
 int azimuth_net_set_launch_server(const char *url) {
     size_t n = text_length(url), skip;
     int secure;

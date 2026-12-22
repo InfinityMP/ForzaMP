@@ -113,10 +113,20 @@ unsigned fi_online_http(const FiOnlineOrigin *origin, const wchar_t *method, con
         goto done;
     }
     if (status >= 300 && status < 400) goto done; /* a redirect is a failure (on_fail: not a success); its body unread */
-    field = sizeof(DWORD);
-    if (http_query_headers(request, WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &number,
-                           &field, WINHTTP_NO_HEADER_INDEX)) {
-        reply->retry_after = number ? (unsigned)number : 1u;
+    {
+        /* Retry-After as text: WinHTTP refuses WINHTTP_QUERY_FLAG_NUMBER for it (ERROR_WINHTTP_INVALID_QUERY_REQUEST). Delay
+           seconds only (what the server sends); an HTTP-date, or a value that does not read, counts as 1 s. */
+        wchar_t text[32];
+        DWORD bytes = sizeof(text);
+        if (http_query_headers(request, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_HEADER_NAME_BY_INDEX, text, &bytes,
+                               WINHTTP_NO_HEADER_INDEX)) {
+            size_t chars = bytes / sizeof(wchar_t), i = 0;
+            while (i < chars && (text[i] == L' ' || text[i] == L'\t')) ++i;
+            for (number = 0; i < chars && text[i] >= L'0' && text[i] <= L'9' && number < 100000u; ++i) {
+                number = number * 10u + (DWORD)(text[i] - L'0');
+            }
+            reply->retry_after = number ? (unsigned)number : 1u;
+        }
     }
     for (;;) {
         DWORD available = 0, read = 0;

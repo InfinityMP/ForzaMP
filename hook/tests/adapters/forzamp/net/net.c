@@ -6,7 +6,7 @@
 #include "../../../../src/forzamp/net/net_forward.h"
 /* tests/game_patch_test.c: the host writes of this module on a mapped azimuth.exe. */
 int fi_test_net_host(unsigned char *host) {
-    net_mode = NET_MODE_PROXY; /* what the start does with NetMode=Proxy (the default) */
+    net_mode = NET_MODE_PROXY; /* what Infinity Launcher's start does */
     net_azimuth_base = host;
     int hook = net_install_co_create(host);
     if (net_offsets) {
@@ -14,35 +14,46 @@ int fi_test_net_host(unsigned char *host) {
     }
     return hook;
 }
-/* tests/v4_launch_test.c: the network settings as the start reads them (a launcher start: proxy, no [hook] Server). */
+/* tests/v4_launch_test.c: the network settings as the start reads them (Infinity Launcher's start: proxy, no server yet). */
 int fi_test_net_read(void) {
     net_read_settings(L".");
     return net_mode == NET_MODE_PROXY;
 }
 /* tests/v4_launch_test.c (4.0, FH3): the map-row decision as the start makes it right after the network settings (net.c
-   net_map_rows_wanted: NetMode=Proxy and [hook] Server or a launcher start). */
+   net_map_rows_wanted: Infinity Launcher's start). */
 int fi_test_net_map_rows(void) {
     return net_map_rows_wanted();
 }
-/* tests/net_tier_test.c: the network layer on its own, pointed at a test server. */
+/* tests/net_bound_test.c, net_deadline_test.c, net_tier_test.c: the network layer on its own, pointed at a test server.
+   Test-only switch (the shipped hook has no standalone network mode: online only through Infinity Launcher's online.ini):
+   the start's settings as net_read_settings reads them, then proxy on and the server set as a seat answer sets it. */
 __declspec(dllexport) int Fh2TestNetSetup(const wchar_t *server) {
-    fi_test_cfg_server(server);
+    char narrow[256];
+    size_t n = 0;
+    while (server[n] && n + 1 < sizeof(narrow)) {
+        narrow[n] = (char)server[n];
+        ++n;
+    }
+    narrow[n] = 0;
+    fi_test_cfg_network_on();
     net_read_settings(L".");
-    return net_mode == NET_MODE_PROXY;
+    net_mode = NET_MODE_PROXY;
+    return azimuth_net_set_launch_server(narrow);
 }
 
-/* tests/net_tier_test.c: a launcher-ticket start (FI_LAUNCH=v1;pipe=, fi_launch_protocol) whose session is in `state`
+/* tests/net_tier_test.c: a launcher start (fi_launch_protocol) whose session is in `state`
    (launch.c fi_test_launch_session: 1 live, 2 token expired, 0 offline), with the ticket's server, session token and XUID.
-   As at a real start, net_read_settings drops [hook] Server and the ticket's server is set (azimuth_net_set_launch_server). */
+   As at a real start, the server is the one the seat names (azimuth_net_set_launch_server). */
 __declspec(dllexport) int Fh2TestNetLaunchSetup(const char *server, const char *token, const char *xuid, int state) {
     wchar_t wide[256];
     size_t n = text_length(server);
     if (n >= ARRAY_COUNT(wide)) return 0;
     for (size_t i = 0; i <= n; ++i) wide[i] = (wchar_t)(unsigned char)server[i];
-    fi_test_cfg_server(wide);
+    (void)wide;
+    fi_test_cfg_network_on();
     fi_test_cfg_set_launch(FI_LAUNCH_PROTOCOL);
     net_read_settings(L".");
-    if (net_server_host[0] || !fi_launch_protocol()) return 0; /* a launcher start never uses [hook] Server */
+    if (net_server_host[0] || !fi_launch_protocol()) return 0; /* no server until the seat names one */
     fi_test_launch_session(token, state);
     fi_test_account_xuid(xuid);
     return net_mode == NET_MODE_PROXY && azimuth_net_set_launch_server(server) && fi_launch_live() == (state == 1);

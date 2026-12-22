@@ -42,16 +42,11 @@ int wmain(int count, wchar_t **arguments) {
     }
     fi_cfg_load(arguments[1], arguments[2]);
     const FiConfig *c = fi_cfg();
-    printf("NetMode=%d\nServer=%ls\nAutoUpdate=%d\nFreeRoam=%d\nFreeRoamWorld=%ls\n"
+    printf("NetMode=%d\nAutoUpdate=%d\nFreeRoam=%d\nFreeRoamWorld=%ls\n"
            "CarState=%d\nLanguage=%d\nLog=%d\nEncoding=%d\nHasHook=%d\n",
-           c->net_mode, c->server, c->auto_update, c->freeroam, c->freeroam_world, c->carstate,
+           c->net_mode, c->auto_update, c->freeroam, c->freeroam_world, c->carstate,
            c->language, c->log, c->encoding, c->has_hook_section);
-
-    printf("Launch=%d\nLaunchNonce=", c->launch);
-    for (int i = 0; i < 16; ++i) {
-        printf("%02x", c->launch_nonce[i]);
-    }
-    printf("\n");
+    printf("Launch=%d\nLaunchDev=%d\n", c->launch, c->launch_dev);
     fi_cfg_flush_log();
     fputs("--- log\n", stdout);
     fputs(logged, stdout);

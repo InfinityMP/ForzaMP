@@ -134,6 +134,19 @@ static const OnText on_texts[T_TEXT_COUNT] = {
     [T_NOT_SEATED] = {"Load your game to access lobbies.", "Carregue sua partida para acessar os lobbies."},
     [T_DECLINE_FAILED] = {"Couldn't decline the invite, try again shortly",
                           "N\\u00e3o foi poss\\u00edvel recusar o convite, tente de novo em instantes"},
+    /* the queue place the hook keeps while the game plays offline (online_session.c, MOD_ONLINE.md 3.9) */
+    [T_QUEUE_PLACE] = {"The server is full: you're number {n} in the queue. Playing offline meanwhile",
+                       "O servidor est\\u00e1 cheio: voc\\u00ea \\u00e9 o n\\u00famero {n} na fila. Jogando offline enquanto isso"},
+    [T_QUEUE_SEAT] = {"A seat is free! Close the game and start it again from Infinity Launcher to play online (held for {n} min)",
+                      "Uma vaga est\\u00e1 livre! Feche o jogo e inicie de novo pelo Infinity Launcher para jogar online "
+                      "(reservada por {n} min)"},
+    [T_QUEUE_LOST] = {"You're no longer in the server's queue. Start the game again from Infinity Launcher to queue again",
+                      "Voc\\u00ea n\\u00e3o est\\u00e1 mais na fila do servidor. Inicie o jogo de novo pelo Infinity Launcher "
+                      "para entrar na fila outra vez"},
+    [T_QUEUE_RELEASED] = {"The free seat went to the next player in the queue. Start the game again from Infinity Launcher to "
+                          "queue again",
+                          "A vaga livre passou para o pr\\u00f3ximo jogador da fila. Inicie o jogo de novo pelo Infinity "
+                          "Launcher para entrar na fila outra vez"},
 };
 
 const char *fi_on_text(FiOnText id) {
