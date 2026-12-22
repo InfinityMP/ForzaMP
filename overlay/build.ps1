@@ -28,7 +28,7 @@ $cmd = @"
 call "$vcvars" >nul
 cl /nologo /c /MT /O2 /W3 $trim /I"$mh\include" $($csources -join ' ') /Fo"$out\obj\\" || exit /b 1
 rc /nologo /fo "$out\obj\fonts_v4.res" "$here\src\v4\fonts_v4.rc" || exit /b 1
-cl $common $trim $includes /LD $($sources -join ' ') "$out\obj\fonts_v4.res" "$out\obj\buffer.obj" "$out\obj\hook.obj" "$out\obj\trampoline.obj" "$out\obj\hde64.obj" /Fo"$out\obj\\" /Fd"$out\obj\\" /Fe"$out\forzamp-overlay.dll" /link /DEBUG /PDBALTPATH:forzamp-overlay.pdb /OPT:REF /OPT:ICF user32.lib gdi32.lib ole32.lib winhttp.lib || exit /b 1
+cl $common $trim $includes /LD $($sources -join ' ') "$out\obj\fonts_v4.res" "$out\obj\buffer.obj" "$out\obj\hook.obj" "$out\obj\trampoline.obj" "$out\obj\hde64.obj" /Fo"$out\obj\\" /Fd"$out\obj\\" /Fe"$out\forzamp-overlay.dll" /link /DEBUG /PDBALTPATH:forzamp-overlay.pdb /OPT:REF /OPT:ICF user32.lib gdi32.lib ole32.lib || exit /b 1
 "@
 $bat = Join-Path $out 'build.cmd'
 Set-Content -Path $bat -Value $cmd -Encoding ascii

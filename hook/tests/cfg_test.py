@@ -212,22 +212,23 @@ def sequences(run, exe, tmp):
     expect("3: without FI_LAUNCH: NetMode as [hook] says",
            got.get("NetMode") == "2" and got.get("Launch") == "0" and "FI_LAUNCH" not in log)
     expect("3: ForzaMP.cfg unchanged", cfg.read_bytes() == utf16("[hook]\r\nNetMode=Proxy\r\n"))
-    # Infinity Launcher (MOD_ONLINE.md 1): a good online.ini wins over a forzamp.toml; INFINITY_LAUNCHER=1 with a bad one
-    # plays offline (fail closed), never the forzamp.toml or [hook] Server left in the folder
+    # Infinity Launcher (MOD_ONLINE.md 1): a good online.ini is online through the hook's own seat; INFINITY_LAUNCHER=1 with a
+    # bad one plays offline (fail closed), whatever [hook] Server says
     for online, launch, net_mode, line, absent in (
             ("ok", "2", None, "started by Infinity Launcher", "forzamp.toml"),
             ("bad", "3", "0", "INFINITY_LAUNCHER=1, but online.ini has no pin: offline this session", "forzamp.toml")):
-        env = dict(os.environ, CFG_TEST_ONLINE=online, CFG_TEST_TOML="1")
+        env = dict(os.environ, CFG_TEST_ONLINE=online)
         env.pop("FI_LAUNCH", None)
         code, got, log = one_start(run, exe, root, bin_dir, env)
         expect(f"3: online.ini {online}: Launch={got.get('Launch')!r} NetMode={got.get('NetMode')!r}",
                code == 0 and got.get("Launch") == launch and (net_mode is None or got.get("NetMode") == net_mode))
         expect(f"3: online.ini {online}: log", line in log and absent not in log)
-    env = dict(os.environ, CFG_TEST_TOML="1")
+    env = dict(os.environ)
     env.pop("FI_LAUNCH", None)
     env.pop("CFG_TEST_ONLINE", None)
     code, got, log = one_start(run, exe, root, bin_dir, env)
-    expect("3: no Infinity start: the forzamp.toml path as before", got.get("Launch") == "2" and "forzamp.toml" in log)
+    expect("3: no Infinity start and no FI_LAUNCH: not a launcher start (no local API over TCP is looked for any more)",
+           got.get("Launch") == "0" and "forzamp.toml" not in log and "ForzaMP launcher" not in log)
 
     # 4. the older hooks' data\bin\FH2_ExtraOptions.log: renamed, never ExtraOptions' (root)
     root = tmp / "seq-logs"

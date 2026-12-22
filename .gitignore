@@ -15,7 +15,6 @@ obj/
 
 # secrets: never committed
 itchiokey
-launcher/itchiokey
 *.key
 
 # internal notes: local only, never committed

@@ -197,13 +197,13 @@ static void account_wait(void) {
     /* a launcher start waits for the pipe handshake only (launch.c, at most 5 s): then the session
        is offline for good (an identity read now cannot change later), unless it went online in
        that same moment */
-    /* only a launcher start clears account_ready; the ForzaMP launcher's forzamp.toml start waits 5 s as before */
+    /* only a launcher start clears account_ready; an Infinity Launcher start waits for its own online session (20 s), any other 5 s */
     int online = fi_online_active();
     unsigned limit = online ? ACCOUNT_ONLINE_WAIT_MS : ACCOUNT_LAUNCH_WAIT_MS;
     unsigned long long began = GetTickCount64();
     for (unsigned counted = 0; !account_ready; counted += 20) {
-        /* Infinity's 20 s by the clock (a 20 ms sleep takes ~31 ms at the default timer resolution); the forzamp.toml start
-           counts its sleeps as before */
+        /* Infinity's 20 s by the clock (a 20 ms sleep takes ~31 ms at the default timer resolution); the other starts
+           count their sleeps as before */
         unsigned waited = online ? (unsigned)(GetTickCount64() - began) : counted;
         if (waited >= limit) {
             if (fi_launch_late() || waited >= limit + ACCOUNT_LAUNCH_WAIT_MS) {
@@ -341,7 +341,7 @@ const wchar_t *azimuth_account_token_wait(void) {
     return azimuth_account_token();
 }
 
-/* A launcher start (data\forzamp\forzamp.toml): the identity comes from the launcher's ticket (launch.c), and
+/* A launcher start (Infinity Launcher's data\forzamp\online.ini): the identity comes from the seat answer (launch.c), and
    profiles are owned by the launcher (ADR 0102). */
 static void account_apply_launch(const wchar_t *directory) {
     account_host = (unsigned char *)GetModuleHandleW(NULL);
@@ -422,10 +422,10 @@ static void account_apply(const wchar_t *directory) {
         account_apply_launch(directory);
         return;
     }
-    /* W12: a start without the launcher (no data\forzamp\forzamp.toml, whatever [hook] NetMode and Server say) has no
+    /* W12: a start without the launcher (no usable data\forzamp\online.ini, whatever [hook] NetMode and Server say) has no
        identity of the hook's: the game plays Azimuth's own offline profile, and nothing of the account goes online. */
     (void)directory;
-    log_append("ACCOUNT: no launcher session: the game plays offline (online only through the ForzaMP launcher).\r\n");
+    log_append("ACCOUNT: no launcher session: the game plays offline (online only through Infinity Launcher's online.ini).\r\n");
 }
 
 void azimuth_apply_account(const wchar_t *directory) {

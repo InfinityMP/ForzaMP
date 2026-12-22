@@ -224,8 +224,8 @@ typedef struct {
 
 /* 4.0: whether the selected game's map rows go in (game_patches.h game_map_patches): the game's requests are meant for the
    ForzaMP server. `proxy_mode` NetMode=Proxy with the network layer written (azimuth_apply_network turns it off for NetMode=Off,
-   Play offline and a layer it could not write); then either a server is set ([hook] Server) or this is a launcher start
-   (fi_launch_protocol(): a 4.0 start with the launcher's data\forzamp\forzamp.toml, whose server only comes with the seat answer,
+   Play offline and a layer it could not write); then either a server is set ([hook] Server) or this is an Infinity Launcher
+   start (fi_launch_protocol(): data\forzamp\online.ini taken, whose server only comes with the seat answer,
    after the image is mapped). Until a seat is live the hook forwards nothing (net.c), so the cleartext reaches no one but our
    server. Pure, for tests. */
 static inline int fi_game_map_rows_wanted(int proxy_mode, int server_set, int launch_protocol) {

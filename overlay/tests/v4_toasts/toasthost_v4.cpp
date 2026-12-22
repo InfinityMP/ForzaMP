@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "fi_overlay_v4.h"
+#include "../v4_toasts/lapi_fixture.h"
 #include "toast_model.h"
 
 #pragma comment(lib, "d3d12.lib")
@@ -197,26 +198,6 @@ bool CreateDevice(HWND window, UINT width, UINT height) {
     return true;
 }
 
-// The session file as the 4.0 hook reads it: launcher = "127.0.0.1:<port>" and launcher_token (never printed).
-bool ReadSession(const wchar_t *path, unsigned &port, std::string &token) {
-    FILE *f = nullptr;
-    if (_wfopen_s(&f, path, L"rb") || !f) return false;
-    char line[1024];
-    while (std::fgets(line, sizeof(line), f)) {
-        std::string l(line);
-        auto value = [&l](const char *key) -> std::string {
-            const std::string k = std::string(key) + " = \"";
-            if (l.rfind(k, 0) != 0) return "";
-            const size_t end = l.find('"', k.size());
-            return end == std::string::npos ? "" : l.substr(k.size(), end - k.size());
-        };
-        if (auto v = value("launcher"); v.rfind("127.0.0.1:", 0) == 0) port = static_cast<unsigned>(std::atoi(v.c_str() + 10));
-        if (auto v = value("launcher_token"); !v.empty()) token = v;
-    }
-    std::fclose(f);
-    return port && !token.empty();
-}
-
 bool LoadPng(const wchar_t *path, UINT &width, UINT &height, std::vector<unsigned char> &bgra) {
     IWICImagingFactory *factory = nullptr;
     IWICBitmapDecoder *decoder = nullptr;
@@ -374,7 +355,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     unsigned port = 0;
     std::string token;
-    if (!session || !ReadSession(session, port, token)) {
+    if (!session || !fixture::ReadSession(session, port, token)) {
         std::printf("host: no launcher in the session file\n");
         return 3;
     }
@@ -392,10 +373,11 @@ int wmain(int argc, wchar_t **argv) {
     std::printf("host: a 3.x host is answered %d\n", start(&old));
     FiOverlayHostV4 host{};
     host.base = {FI_OVERLAY_ABI, sizeof(FiOverlayHostV4), L"", nullptr, LogLine, FI_OVERLAY_DEV | FI_OVERLAY_V4, nullptr};
-    host.lapi_port = port;
-    host.lapi_token = token.c_str();
-    const int32_t started = start(&host.base);
+    // the hook answers in-process (lapi_send, port 0, no token); this host forwards to the fixture server as the hook's stand-in
+    fixture::Use(port, token);
     SecureZeroMemory(token.data(), token.size());
+    host.lapi_send = fixture::Send;
+    const int32_t started = start(&host.base);
     std::printf("host: fi_overlay_start %d\n", started);
     if (started != 0) return 3;
     Sleep(1500); // the render hooks go in on the overlay's own thread (the dummy device takes ~200 ms)

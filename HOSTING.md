@@ -6,14 +6,14 @@ ARM: a small cloud VM, a home server, a NAS.
 
 > There is no release yet: the Docker image comes with the first one. Until then, build the server yourself (section 6).
 
-To host from your own Windows PC you don't need this guide: use the launcher's server page.
+To host from your own Windows PC you don't need this guide: use Infinity Launcher's server page.
 
 Two other services are involved:
 
 - **The Identity Provider**, `https://id.anarqz.dev`, holds the players' Infinity accounts: gamertags and friends. It is
   open to community servers, so your players sign in with the account they already have. Your server never sees a
   password or a PIN.
-- **The server directory**, `https://beholder.anarqz.dev`, is the launcher's server list. Being in it is your choice. A
+- **The server directory**, `https://beholder.anarqz.dev`, is Infinity Launcher's server list. Being in it is your choice. A
   server that isn't listed works the same: players add its address.
 
 ## 1. Set it up
@@ -46,11 +46,11 @@ Docker Desktop on Windows and macOS doesn't work for this: the server has to see
 
 | Port | What |
 | --- | --- |
-| TCP 8140 | the launcher and the game's online services (with HTTPS: TCP 80 and 443 instead, section 3) |
+| TCP 8140 | Infinity Launcher and the game's online services (with HTTPS: TCP 80 and 443 instead, section 3) |
 | UDP 8140 | the lobbies |
 | UDP 8142 | the relay for private lobbies |
 
-On a home router with UPnP the server opens them itself. UDP 8141 is only for launchers on the same network to find the
+On a home router with UPnP the server opens them itself. UDP 8141 is only for Infinity Launchers on the same network to find the
 server: don't open it to the internet.
 
 **Check that it's up:** `curl http://<your IP>:8140/seat/v1/status`.
@@ -91,7 +91,7 @@ Leave the files there, and don't share them: they belong to the game.
 
 ## 3. A domain and HTTPS (recommended)
 
-Over plain `http://`, the traffic between the launcher and your server can be read on the way. With a domain:
+Over plain `http://`, the traffic between Infinity Launcher and your server can be read on the way. With a domain:
 
 1. Create a DNS **A** record, such as `forza.example.net`, to the machine's public IPv4. At Cloudflare, choose **DNS
    only** (grey cloud).
@@ -110,8 +110,8 @@ machine, also set `trusted_proxies` (section 5) to its address.
 
 | Server | In `.env` | Players |
 | --- | --- | --- |
-| **Private** (the default) | `FORZAMP_ANNOUNCE=false` | add your address in the launcher |
-| **Public** | `FORZAMP_ANNOUNCE=true`, and a `FORZAMP_REGION` such as `sa-east` | find it in the launcher's server list |
+| **Private** (the default) | `FORZAMP_ANNOUNCE=false` | add your address in Infinity Launcher |
+| **Public** | `FORZAMP_ANNOUNCE=true`, and a `FORZAMP_REGION` such as `sa-east` | find it in Infinity Launcher's server list |
 
 A listed server sends the directory its name, address, region, games and how many seats are taken: no player data.
 Private lobbies run on the PC of the player who makes them; your server only connects the players, and relays those who
@@ -139,7 +139,7 @@ All commands run in the folder with `compose.yaml` (`/opt/forzamp` with the setu
 - **Update:** run the setup script again, or `docker compose pull && docker compose up -d`. To stay on one release, set
   `FORZAMP_VERSION`.
 - **Logs:** `docker compose logs -f server`. Docker keeps the last 30 MB.
-- **Manage it from the launcher:** add the server by its address and its management token. Keep the token private:
+- **Manage it from Infinity Launcher:** add the server by its address and its management token. Keep the token private:
 
       docker compose exec server cat /var/lib/forzamp-server/admin-token
 

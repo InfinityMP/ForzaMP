@@ -953,7 +953,7 @@ static void cfg_launch(void) {
     if (!n && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
         /* Infinity Launcher (docs/contracts/MOD_ONLINE.md 1): INFINITY_LAUNCHER=1 and its settings file
            (<Azimuth>\data\forzamp\online.ini): online only through the hook's own seat session (online/), whose answers
-           launch.c reads as it reads the ForzaMP launcher's. Before forzamp.toml: one left in the folder is not this start's. */
+           launch.c reads in-process. ForzaMP has no launcher of its own and no local API over a socket. */
         const char *why = "";
         if (cfg_root[0] && fi_online_load(cfg_root, &why)) {
             cfg_values.launch = FI_LAUNCH_PROTOCOL;
@@ -964,23 +964,14 @@ static void cfg_launch(void) {
             return;
         }
         if (why[0]) {
-            /* fail closed: Infinity Launcher started the game, so a forzamp.toml or [hook] Server left in the folder is
-               not this start's; offline, as a launch link this hook cannot use */
+            /* fail closed: Infinity Launcher started the game, so a [hook] Server left in the folder is not this start's;
+               offline, as a launch link this hook cannot use */
             cfg_values.launch = FI_LAUNCH_MALFORMED;
             cfg_values.net_mode = FI_NET_OFF;
             cfg_note("CFG: INFINITY_LAUNCHER=1, but ");
             cfg_note(why);
             cfg_note(": offline this session.\r\n");
             return;
-        }
-        /* 4.0 (docs/HOOK.md 3.1 of the ForzaMP launcher): no FI_LAUNCH, and the launcher's session file
-           (<Azimuth>\data\forzamp\forzamp.toml) names its local API: online only through its seat answer. */
-        if (cfg_root[0] && fi_lapi_load(cfg_root)) {
-            cfg_values.launch = FI_LAUNCH_PROTOCOL;
-            cfg_values.launch_dev = FI_SEAT_V4;
-            cfg_values.net_mode = FI_NET_PROXY;
-            cfg_note("CFG: started with the ForzaMP launcher (data\\forzamp\\forzamp.toml): online only through "
-                     "its seat (POST /local/v1/seat), whatever [hook] NetMode and Server say.\r\n");
         }
         return;
     }

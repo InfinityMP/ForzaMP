@@ -1,28 +1,16 @@
 /* ForzaMP hook, GPL-3.0-or-later (see LICENSE). */
-/* The launcher's session (FI_LAUNCH=v1;pipe=<nonce>): ONLINE_OFFLINE.md section 3, launcher
-   ORCHESTRATOR.md section 5, HOOK_MIGRATION.md section 4.
+/* The launch thread: the game's session from the seat.
 
-   forzamp.exe creates \\.\pipe\ForzaMP-<nonce> (first instance, current user only, remote
-   clients refused) and starts azimuth.exe with FI_LAUNCH in its environment. cfg.c classifies the
-   value at DLL_PROCESS_ATTACH (no I/O there); account.c starts launch_thread instead of the Beta
-   account thread, and the game's identity getters wait for it (at most 5 s). The thread:
-   1. WaitNamedPipeW (5 s), CreateFileW (read/write, no sharing, SQOS identification), and
-      checks that the pipe's server is the process that started the game
-      (GetNamedPipeServerProcessId against the parent pid that Toolhelp32 reports for this
-      process): another process holding the name gets nothing;
-   2. writes Hello{1, pid, MOD_VERSION} and reads one frame, Ticket or Refused, within 5 s.
+   ForzaMP has no launcher of its own. Infinity Launcher writes <Azimuth>\data\forzamp\online.ini and starts the game; cfg.c
+   (fi_online_load) takes it at DLL_PROCESS_ATTACH, and the hook's own online session (online/) answers the local routes
+   (/local/v1/seat, /local/v1/lobby/intent, /local/v1/game/state, ...) in-process through lapi.c: there is no socket and no
+   pipe. account.c starts launch_thread instead of the Beta account thread, and the game's identity getters wait for it.
    Every failure plays offline, as without the launcher, and diagnostics record why.
 
-   Frames (fi_launcher_core::session::Frame, golden bytes in session.rs): u32 LE length of type +
-   payload (at most 65536), u8 type, payload; strings and blobs are u16 LE length + bytes. One
-   static buffer holds a frame; nothing here uses the heap. Kernel32 only: the pipe and Toolhelp32
-   functions are looked up with GetProcAddress (as account.c does), the rest is in kernel32.def.
-
-   4.0 (FI_V4, the ForzaMP launcher's docs/HOOK.md 3.1, step H2): none of the above is built. No pipe client, no
-   frames in or out, no launch ticket v1, no LocalTicket (PASETO) or CustomTrust, no production-host allowlist, no
-   relay frames (0x16-0x1e) and no FreeRoamNeed handshake; the session is the launcher's seat answer (the 4.0 block
-   below). Every caller that would queue a frame still runs: the frame is logged once per type and not sent
-   (launch_v4_unsent), until a later step reports it through the launcher's local API (lapi.c). */
+   Not built: no pipe client, no frames in or out, no launch ticket v1, no LocalTicket (PASETO) or CustomTrust, no
+   production-host allowlist, no relay frames (0x16-0x1e) and no FreeRoamNeed handshake; the session is the seat answer (the 4.0
+   block below). Every caller that would queue a frame still runs: the frame is logged once per type and not sent
+   (launch_v4_unsent). */
 #include "forzamp.h"
 #include "overlay_host.h"
 #include "freeroam/session_ready.h"
@@ -1031,8 +1019,8 @@ static int launch_go_online(const LaunchTicket *t) {
    is the server's (24 h sliding, 10.4); the hook re-arms its own lease while the process runs. A 401
    SESSION_NOT_FOUND from the game plane ends online for good; a 409 seat refusal (SESSION_QUEUED, GAME_MISMATCH,
    ...) gives that request the offline answer. Both are logged with the code.
-   4.0 (FI_V4, the ForzaMP launcher's docs/HOOK.md step 1) is the same start, re-sourced: no FI_LAUNCH, and
-   <Azimuth>\data\forzamp\forzamp.toml names the launcher's local API (cfg.c, lapi.c). Its POST /local/v1/seat
+   4.0 is the same start, re-sourced: no FI_LAUNCH, and Infinity Launcher's <Azimuth>\data\forzamp\online.ini starts the
+   hook's own online session (online/, cfg.c), which answers POST /local/v1/seat in-process (lapi.c). Its
    answer "seated" gives what the environment gives here (sessionKey, gameBase, game, xuid, name) plus serverTime
    (the FIUP clock) and lobbySeat (the seat file's object). It is asked at the start and again every 20 s (every
    second while the proxy waits for a lobby seat); queued or unavailable at the start wait until the game asks who
@@ -1470,7 +1458,7 @@ static int launch_v4_handshake(void) {
         launch_fail(launch_state == LAUNCH_LATE ? LAUNCH_WHY_LATE : LAUNCH_WHY_TICKET);
         return 0;
     }
-    launch_log("4.0: online through the ForzaMP launcher's seat; every game request carries X-Fi-Session and X-Fi-Game: ",
+    launch_log("4.0: online through the hook's seat; every game request carries X-Fi-Session and X-Fi-Game: ",
                0, 0, launch_dev_game);
     launch_log(server_clock ? "4.0: the FIUP clock is the server's (serverTime)."
                             : "4.0: the seat answer has no serverTime: the FIUP clock is this PC's.",
@@ -1887,12 +1875,10 @@ void *fi_launch_overlay_export(const char *name) {
 }
 
 
-/* 4.0 (the ForzaMP launcher's docs/HOOK.md 3.2, its docs/contracts/LAUNCHER_API.md "In-game toasts"): the overlay draws the
-   launcher's toasts in the game's frame, on Windows and under Proton. The launcher installs it as
-   <Azimuth>\data\forzamp\forzamp-overlay.dll; it is loaded from there with no SHA-256 check (the launcher repairs its
-   files), on a worker thread, never in DllMain, and started once with the local API's port and token (the session file's).
-   No file: the launcher's own window shows its toasts. The 3.x overlay refuses this host (no UI pipe), and this hook never
-   gives it its pipe: a 3.x DLL put there leaves the game untouched. */
+/* The overlay draws the hook's lobby, invites and toasts in the game's frame, on Windows and under Proton. Infinity Launcher
+   installs it as <Azimuth>\data\forzamp\forzamp-overlay.dll; it is loaded from there with no SHA-256 check, on a worker
+   thread, never in DllMain, and started once with lapi_send (in-process). No file: no toasts in the game. The 3.x overlay
+   refuses this host (no UI pipe), and this hook never gives it its pipe: a 3.x DLL put there leaves the game untouched. */
 static void launch_v4_overlay_log(const char *line) {
     char text[512];
     text[0] = 0;
@@ -1905,41 +1891,31 @@ static void launch_v4_overlay_log(const char *line) {
 static DWORD WINAPI launch_v4_overlay_thread(void *unused) {
     (void)unused;
     static wchar_t path[PATH_CAPACITY];
-    static char token[160];
-    unsigned port = 0;
-    if (!fi_lapi_overlay(path, PATH_CAPACITY, &port, token, sizeof(token))) {
-        fi_udp_zero(token, sizeof(token));
-        return 0;
-    }
+    if (!fi_lapi_overlay(path, PATH_CAPACITY)) return 0;
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
-        fi_udp_zero(token, sizeof(token));
-        launch_log("4.0: no overlay (data\\forzamp\\forzamp-overlay.dll): the launcher's own window shows its toasts.", 0, 0, "");
+        launch_log("4.0: no overlay (data\\forzamp\\forzamp-overlay.dll): no toasts in the game.", 0, 0, "");
         return 0;
     }
     HMODULE dll = LoadLibraryExW(path, 0, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!dll) {
-        fi_udp_zero(token, sizeof(token));
-        launch_log("4.0: the overlay could not be loaded (error ", 1, GetLastError(), "): the launcher's own window shows its toasts.");
+        launch_log("4.0: the overlay could not be loaded (error ", 1, GetLastError(), "): no toasts in the game.");
         return 0;
     }
     LaunchOverlayStart start = (LaunchOverlayStart)(void *)GetProcAddress(dll, "fi_overlay_start");
     if (!start) {
-        fi_udp_zero(token, sizeof(token));
         launch_log("4.0: the overlay DLL has no fi_overlay_start.", 0, 0, "");
         return 0;
     }
-    /* lapi_send: on Infinity Launcher's start (port 0, no token) the overlay asks this hook's own answers in-process */
+    /* the overlay asks this hook's own answers in-process (lapi_send); lapi_port 0 and lapi_token "" stay for the ABI */
+    static const char no_token[] = "";
     LaunchOverlayHostV4 host = {{LAUNCH_OVERLAY_ABI, (unsigned)sizeof(LaunchOverlayHostV4), L"", 0, launch_v4_overlay_log, LAUNCH_OVERLAY_V4, 0},
-                                port, 0, token, fi_lapi_send};
+                                0, 0, no_token, fi_lapi_send};
     int result = start(&host.base);
-    fi_udp_zero(token, sizeof(token)); /* the overlay copied it */
     if (result == 0) InterlockedExchangePointer((void *volatile *)&launch_overlay_module, dll);
-    launch_log(result == 0 ? (port ? "4.0: overlay started: the launcher's toasts are drawn in the game (GET /local/v1/toasts)."
-                                   : "4.0: overlay started: the hook's own lobby, invites and toasts are drawn in the game "
-                                     "(in-process).")
+    launch_log(result == 0 ? "4.0: overlay started: the hook's own lobby, invites and toasts are drawn in the game (in-process)."
                            : "4.0: fi_overlay_start refused (",
                result != 0, (unsigned long long)(long long)result,
-               result == 0 ? "" : "): not the 4.0 overlay? The launcher's own window shows its toasts.");
+               result == 0 ? "" : "): not the 4.0 overlay? No toasts in the game.");
     return 0;
 }
 

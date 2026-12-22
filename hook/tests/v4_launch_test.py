@@ -214,7 +214,7 @@ def main():
         seat_calls = [s for s in api.seen if s[1] == "/local/v1/seat"]
         if not seat_calls or any(s[2].get("Authorization") != "Bearer " + TOKEN for s in seat_calls[-2:]):
             problems.append(f"{name}: the seat was not asked with the session file's token")
-        for line in ("CFG: started with the ForzaMP launcher", "4.0: online through the ForzaMP launcher's seat",
+        for line in ("CFG: started by Infinity Launcher", "4.0: online through the hook's seat",
                      "4.0: the FIUP clock is the server's", "4.0: no lobby seat in the launcher's seat answer",
                      "4.0: the launcher's seat answer names a lobby seat", "(401 SESSION_NOT_FOUND)"):
             if line not in log:

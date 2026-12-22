@@ -94,7 +94,7 @@ SOURCES = [
     "src/forzamp/launch.c",
     "src/forzamp/lang.c",
     "src/games/fh2/expansions.c",
-    # the ForzaMP launcher's local API client
+    # the local API seam: the online session answers the hook's own routes in-process (no socket)
     "src/forzamp/lapi.c",
     # Infinity Launcher's start: the hook's own online session (docs/contracts/MOD_ONLINE.md)
     "src/forzamp/online/online_ini.c",

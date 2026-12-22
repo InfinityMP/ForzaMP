@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-only; see LICENSE and NOTICE.
 // ForzaMP overlay, 4.0: what the toasts (toasts_v4.cpp) and the overlay page (overlay_v4.cpp) share:
-// the launcher's local API over WinHTTP, Nunito at the launcher's sizes, its line icons, its colours and a few text helpers.
+// the hook's local API (in-process), Nunito at the launcher's sizes, its line icons, its colours and a few text helpers.
 #pragma once
 
 #include <windows.h>
@@ -14,15 +14,14 @@
 
 namespace fi::v4 {
 
-// ---------------------------------------------------------------- the local API (WinHTTP, loopback, no proxy)
-// Once, before any request: the port and the bearer token (copied; never logged); or, on Infinity Launcher's start (port 0), the
-// hook's own in-process answer (FiOverlayHostV4.lapi_send), which then takes every request instead of WinHTTP.
+// ---------------------------------------------------------------- the local API (the hook's, in-process)
+// Once, before any request: the hook's own answer (FiOverlayHostV4.lapi_send), which takes every request. No socket, no token.
 using LapiSend = uint32_t (*)(const wchar_t *method, const wchar_t *path, const char *body, size_t body_size, char *out, size_t cap,
                               size_t *size);
-bool KitStart(HMODULE self, unsigned port, const char *token, LapiSend in_process = nullptr);
+void KitStart(HMODULE self, LapiSend send);
 HMODULE KitModule();
-// One request: its HTTP status (0 when it did not get one) and the body (at most 256 KiB). Any thread. In-process, receive_ms is
-// the hook's to keep (its long polls end within 25 s).
+// One request: its HTTP status (0 when it did not get one) and the body (at most 256 KiB). Any thread. receive_ms is unused: the
+// hook keeps its own long polls (they end within 25 s).
 unsigned Request(const wchar_t *method, const std::wstring &path, const std::string &body, std::string &answer, DWORD receive_ms);
 // A path segment, percent-encoded.
 std::wstring Escape(const std::string &text);

@@ -1,5 +1,5 @@
 """Builds tests/account_info_test.c for Windows and runs it: src/forzamp/account.c without the launcher sets no identity
-of the hook's and logs once that online is only through the ForzaMP launcher (W12). Also the offline
+of the hook's and logs once that online is only through Infinity Launcher (W12). Also the offline
 identity (OD-239 8): it asks for the Azimuth save rows, and a refusal ends the game (one kind of profile, no modes).
 Usage: python tests/account_info_test.py <zig>
 On Linux, FH2_RUN is the command that runs the Windows test program (its words, then the .exe),

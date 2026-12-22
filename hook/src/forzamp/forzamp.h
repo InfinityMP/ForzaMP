@@ -114,23 +114,17 @@ size_t fi_launch_dev_endpoint(char *out, size_t cap);
 /* The seat's udpCandidates: where else the same lobby may answer (a player's PC), "address:port" joined by commas. */
 size_t fi_launch_dev_candidates(char *out, size_t cap);
 int fi_launch_dev_refused(DWORD status, const unsigned char *body, size_t size);
-/* 4.0 (docs/HOOK.md of the ForzaMP launcher, step 1): 1 for a start with the ForzaMP launcher (no FI_LAUNCH, and
-   <Azimuth>\data\forzamp\forzamp.toml names the launcher's local API). */
+/* 1 for a start whose session is the hook's own online session (online/, started by Infinity Launcher's online.ini). */
 int fi_launch_v4(void);
-/* lapi.c: the ForzaMP launcher's local API on 127.0.0.1 (TARGETS.md "What the hook inside the game must speak").
-   fi_lapi_load reads <root>\data\forzamp\forzamp.toml: 1 when it has launcher = "127.0.0.1:<port>" and
-   launcher_token (kept in memory, never logged). fi_lapi_call: one request with Authorization: Bearer <token>; the
-   HTTP status (0: no answer), the body into `out` (NUL-terminated, its length in `*size`; 0 when it did not fit). */
-int fi_lapi_load(const wchar_t *root);
+/* lapi.c: the hook's local API, answered in-process by the online session (online/online.h fi_online_local): one request;
+   the HTTP status (0: no answer, no online session), the body into `out` (NUL-terminated, its length in `*size`). */
 unsigned fi_lapi_call(const wchar_t *method, const wchar_t *path, char *out, size_t cap, size_t *size);
-/* The same with a JSON body (`body_size` bytes, Content-Type: application/json; body 0: none). */
+/* The same with a JSON body (`body_size` bytes; body 0: none). */
 unsigned fi_lapi_send(const wchar_t *method, const wchar_t *path, const char *body, size_t body_size, char *out, size_t cap,
                       size_t *size);
-/* The 4.0 overlay (the launcher's toasts in the game's frame): its path, <root>\data\forzamp\forzamp-overlay.dll, and what it
-   needs to reach the local API itself (the port, the token into `token`: the caller zeroes it once the overlay copied it).
-   1 when the session file named the local API, or on Infinity Launcher's start (online/online.h): then with port 0 and token
-   "", the overlay asking this hook in-process (overlay_host.h lapi_send). */
-int fi_lapi_overlay(wchar_t *path, size_t path_cap, unsigned *port, char *token, size_t token_cap);
+/* The overlay's path, <root>\data\forzamp\forzamp-overlay.dll: 1 when this start has an online session (online/online.h) and
+   the path fits. The overlay asks this hook through overlay_host.h's lapi_send, in-process. */
+int fi_lapi_overlay(wchar_t *path, size_t path_cap);
 /* Starts the launch thread (account.c, instead of the Beta account thread): 1 when it runs. */
 int fi_launch_start(const wchar_t *bin);
 /* launch.c (OD-118): the overlay named for the launcher's Play offline (FI_OFFLINE_OVERLAY*); 1 when loading. */

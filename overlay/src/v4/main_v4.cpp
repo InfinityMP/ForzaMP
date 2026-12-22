@@ -27,9 +27,7 @@ void (*g_host_log)(const char *) = nullptr;
 wchar_t g_log_path[MAX_PATH] = L"";
 bool g_dev = false;
 HMODULE g_self = nullptr;
-unsigned g_port = 0;
-char g_token[160] = "";
-v4::LapiSend g_in_process = nullptr; // Infinity Launcher's start: the hook's own answers (FiOverlayHostV4.lapi_send)
+v4::LapiSend g_send = nullptr; // the hook's own answers, in-process (FiOverlayHostV4.lapi_send)
 
 void WriteLogLine(const char *line) {
     if (g_host_log) {
@@ -60,13 +58,8 @@ DWORD WINAPI StartThread(void *) {
     // the game's own reading of the pad: LB + RB held (or Guide) opens the overlay page and the game then reads an idle pad; Y fills
     // the invite toasts' hold (and is kept from the game while one is up)
     InstallGamepadHook();
-    const bool http = v4::KitStart(g_self, g_port, g_token, g_in_process);
-    SecureZeroMemory(g_token, sizeof(g_token)); // the kit keeps its own copy (the Authorization header)
-    if (!http) {
-        Log("4.0 overlay: WinHTTP is not available: the launcher's window shows its toasts and its overlay");
-        return 0;
-    }
-    if (g_in_process) Log("4.0 overlay: the hook answers the page and the toasts in-process (no launcher to reach)");
+    v4::KitStart(g_self, g_send);
+    Log("4.0 overlay: the hook answers the page and the toasts in-process");
     v4::StartToasts();
     v4::StartOverlay();
     Log("4.0 overlay: hooks installed; waiting for the game's first frame");
@@ -110,24 +103,15 @@ extern "C" __declspec(dllexport) int32_t fi_overlay_start(const FiOverlayHost *h
     if (host->abi != FI_OVERLAY_ABI) {
         return FI_OVERLAY_E_ABI;
     }
-    // 4.0 only: the launcher's local API, not a UI pipe (a 3.x hook's host is refused, the game runs without the overlay)
+    // 4.0 only: the hook's in-process local API, not a UI pipe (a 3.x hook's host is refused, the game runs without the overlay)
     if (host->size < FI_OVERLAY_V4_HOST_OLD || !(host->flags & FI_OVERLAY_V4)) {
         return FI_OVERLAY_E_SIZE;
     }
     const auto *v4 = reinterpret_cast<const FiOverlayHostV4 *>(host);
-    size_t token = 0;
-    if (v4->lapi_token) {
-        while (token < sizeof(fi::g_token) && v4->lapi_token[token]) {
-            const char c = v4->lapi_token[token];
-            if (c <= 0x20 || c >= 0x7f) return FI_OVERLAY_E_PIPE;
-            ++token;
-        }
-    }
-    // size 72: the hook's in-process answer; with no port and no token it takes every request (Infinity Launcher's start)
-    const fi::v4::LapiSend in_process = host->size >= sizeof(FiOverlayHostV4) ? v4->lapi_send : nullptr;
-    const bool hook_answers = in_process && !v4->lapi_port && token == 0;
-    if (!hook_answers && (!v4->lapi_port || v4->lapi_port > 65535 || token == 0 || token >= sizeof(fi::g_token))) {
-        return FI_OVERLAY_E_PIPE; // no local API to reach
+    // size 72: the hook's in-process answer takes every request; lapi_port and lapi_token are kept for the ABI and ignored
+    const fi::v4::LapiSend send = host->size >= sizeof(FiOverlayHostV4) ? v4->lapi_send : nullptr;
+    if (!send) {
+        return FI_OVERLAY_E_PIPE; // nobody to ask
     }
     if (fi::g_started.exchange(true)) {
         return FI_OVERLAY_E_AGAIN;
@@ -139,10 +123,7 @@ extern "C" __declspec(dllexport) int32_t fi_overlay_start(const FiOverlayHost *h
     fi::g_self = self;
     fi::g_host_log = host->log;
     fi::g_dev = (host->flags & FI_OVERLAY_DEV) != 0;
-    fi::g_port = v4->lapi_port;
-    if (token) memcpy(fi::g_token, v4->lapi_token, token); // the hook's buffer is not ours to keep
-    fi::g_token[token] = 0;
-    fi::g_in_process = hook_answers ? in_process : nullptr;
+    fi::g_send = send;
     if (!fi::g_host_log) {
         GetModuleFileNameW(self, fi::g_log_path, MAX_PATH);
         if (wchar_t *slash = wcsrchr(fi::g_log_path, L'\\')) {

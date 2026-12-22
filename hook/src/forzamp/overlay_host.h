@@ -21,10 +21,11 @@ typedef struct {
 _Static_assert(offsetof(LaunchOverlayHost, livery_sync) == 40, "FiOverlayHost.livery_sync is at 40");
 _Static_assert(sizeof(LaunchOverlayHost) == 48, "FiOverlayHost is 48 bytes");
 
-/* 4.0 (native/overlay/include/fi_overlay_v4.h, FiOverlayHostV4): the same host with the launcher's local API at the end
-   (base.size 72, base.flags FI_OVERLAY_V4, base.ui_pipe L""). The overlay copies the token before fi_overlay_start returns.
-   lapi_send (size 72, docs/contracts/MOD_OVERLAY.md 2): the hook's fi_lapi_send. On Infinity Launcher's start the port is 0 and
-   the token "": the overlay asks every route through it, in-process (any thread; it may wait up to 25 s on a long poll). */
+/* 4.0 (native/overlay/include/fi_overlay_v4.h, FiOverlayHostV4): the same host with the local API at the end
+   (base.size 72, base.flags FI_OVERLAY_V4, base.ui_pipe L"").
+   lapi_send (size 72, docs/contracts/MOD_OVERLAY.md 2): the hook's fi_lapi_send. The overlay asks every route through it,
+   in-process (any thread; it may wait up to 25 s on a long poll). lapi_port and lapi_token are kept for the ABI (older overlay
+   DLLs still load): always 0 and "". */
 #define LAUNCH_OVERLAY_V4 0x4u
 typedef struct {
     LaunchOverlayHost base;

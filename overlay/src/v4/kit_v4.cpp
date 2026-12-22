@@ -5,8 +5,6 @@
 #include "../overlay.h"
 #include "fonts_v4.h"
 
-#include <winhttp.h>
-
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -14,73 +12,29 @@
 #include <cstdlib>
 #include <cstring>
 
-#pragma comment(lib, "winhttp.lib")
-
 namespace fi::v4 {
 
 namespace {
 HMODULE g_module = nullptr;
-unsigned g_port = 0;
-wchar_t g_auth[48 + 160] = L""; // "Authorization: Bearer <token>\r\n" (never logged)
-HINTERNET g_session = nullptr;
-LapiSend g_in_process = nullptr; // Infinity Launcher's start: the hook answers in-process
+LapiSend g_send = nullptr; // the hook's own answers, in-process (FiOverlayHostV4.lapi_send)
 constexpr size_t kAnswerMax = 256u << 10;
 } // namespace
 
-bool KitStart(HMODULE self, unsigned port, const char *token, LapiSend in_process) {
+void KitStart(HMODULE self, LapiSend send) {
     g_module = self;
-    g_port = port;
-    if (in_process && !port) {
-        g_in_process = in_process;
-        return true;
-    }
-    swprintf_s(g_auth, L"Authorization: Bearer %hs\r\n", token);
-    g_session = WinHttpOpen(L"ForzaMPOverlay/4", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    return g_session != nullptr;
+    g_send = send;
 }
 
 HMODULE KitModule() { return g_module; }
 
-unsigned Request(const wchar_t *method, const std::wstring &path, const std::string &body, std::string &answer, DWORD receive_ms) {
+unsigned Request(const wchar_t *method, const std::wstring &path, const std::string &body, std::string &answer, DWORD) {
     answer.clear();
-    if (g_in_process) {
-        answer.resize(kAnswerMax);
-        size_t size = 0;
-        const uint32_t status = g_in_process(method, path.c_str(), body.empty() ? nullptr : body.data(), body.size(), answer.data(),
-                                             answer.size(), &size);
-        answer.resize(size < answer.size() ? size : 0);
-        return status;
-    }
-    if (!g_session) return 0;
-    HINTERNET connection = WinHttpConnect(g_session, L"127.0.0.1", static_cast<INTERNET_PORT>(g_port), 0);
-    if (!connection) return 0;
-    HINTERNET request = WinHttpOpenRequest(connection, method, path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
-    DWORD status = 0, size = sizeof(status);
-    if (request) {
-        WinHttpSetTimeouts(request, 2000, 2000, 5000, static_cast<int>(receive_ms));
-        std::wstring headers = g_auth;
-        if (!body.empty()) headers += L"Content-Type: application/json\r\n";
-        const BOOL sent = WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1L),
-                                             body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char *>(body.data()),
-                                             static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
-        if (sent && WinHttpReceiveResponse(request, nullptr) &&
-            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status,
-                                &size, WINHTTP_NO_HEADER_INDEX)) {
-            for (;;) {
-                DWORD available = 0, read = 0;
-                if (!WinHttpQueryDataAvailable(request, &available) || !available) break;
-                if (answer.size() + available > kAnswerMax) { status = 0; answer.clear(); break; }
-                const size_t at = answer.size();
-                answer.resize(at + available);
-                if (!WinHttpReadData(request, answer.data() + at, available, &read)) { answer.resize(at); break; }
-                answer.resize(at + read);
-            }
-        } else {
-            status = 0;
-        }
-        WinHttpCloseHandle(request);
-    }
-    WinHttpCloseHandle(connection);
+    if (!g_send) return 0;
+    answer.resize(kAnswerMax);
+    size_t size = 0;
+    const uint32_t status = g_send(method, path.c_str(), body.empty() ? nullptr : body.data(), body.size(), answer.data(),
+                                   answer.size(), &size);
+    answer.resize(size < answer.size() ? size : 0);
     return status;
 }
 

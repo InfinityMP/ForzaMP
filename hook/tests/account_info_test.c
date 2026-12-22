@@ -164,8 +164,8 @@ int main(int argc, char **argv) {
     azimuth_apply_account(L"C:\\synthetic\\data\\bin");
     CHECK(account_active == 0 && account_ready == 1 && !azimuth_account_token() && !azimuth_account_xuid_value());
     {
-        const char *line = strstr(test_log, "online only through the ForzaMP launcher");
-        CHECK(line && !strstr(line + 1, "online only through the ForzaMP launcher"));
+        const char *line = strstr(test_log, "online only through Infinity Launcher");
+        CHECK(line && !strstr(line + 1, "online only through Infinity Launcher"));
         wchar_t header[64] = L"x";
         CHECK(azimuth_account_auth_header(header, 64) == 0 && header[0] == 0);
     }

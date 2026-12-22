@@ -42,7 +42,7 @@ settings=(
   "region=${FORZAMP_REGION:-}"
   "identity_url=${FORZAMP_IDENTITY:-}"
 )
-# Also changed from the launcher: left alone unless set here.
+# Also changed from Infinity Launcher: left alone unless set here.
 [ -z "${FORZAMP_NAME:-}" ] || settings+=("name=$FORZAMP_NAME")
 [ -z "${FORZAMP_CAPACITY:-}" ] || settings+=("capacity=$FORZAMP_CAPACITY")
 forzamp-server config "${settings[@]}" >/dev/null
@@ -56,7 +56,7 @@ for dir in "${FORZAMP_GAMES:-/games}"/*/; do
   fi
 done
 
-# A restart asked from the launcher ends the server, and Docker starts it again (the server takes
+# A restart asked from Infinity Launcher ends the server, and Docker starts it again (the server takes
 # this variable as "a service manager runs me").
 export INVOCATION_ID=${INVOCATION_ID:-container}
 exec forzamp-server host "${games[@]}"

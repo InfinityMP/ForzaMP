@@ -10,8 +10,8 @@
 //! OD-253 local-first (2026-11-20): [`seat`], [`registry`], [`lobby`], [`local`] and [`pool`] are
 //! the VM's seat API, what stays of the VM registry, the VM lobbies, the local server and the lobby
 //! data pool (SEAT_API.md, REGISTRY_API.md, LOBBY_API.md, LOCAL_SERVER.md). `accounts`, `saves`, `portal`, `dashboard`, `gate`, `game`, `core` and `matchmaking` describe
-//! surfaces **retired at the OD-253 cutover**; the launcher's frozen Rust reference and the play
-//! dashboard still read them. The modules of the deleted services (`crash`, `content`, `universe`,
+//! surfaces **retired at the OD-253 cutover**; Infinity Launcher and the play dashboard still read
+//! some of them. The modules of the deleted services (`crash`, `content`, `universe`,
 //! `online_control`) were removed with them (OD-254 M2 S9).
 //!
 //! Conventions: camelCase fields; ids are UUID strings; XUIDs are decimal strings; digests are
@@ -32,7 +32,6 @@ pub mod local;
 pub mod matchmaking;
 pub mod pool;
 pub mod portal;
-pub mod reference;
 pub mod registry;
 pub mod relay_watch;
 pub mod routes;

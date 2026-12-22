@@ -6,7 +6,7 @@ request and response bodies (camelCase; XUIDs as strings; requests refuse unknow
 paths (`routes`, the strings fi-api's router mounts; CR-L3), header names (`X-Fi-*`, Beta's `X-Fh2-*`
 on the game plane, `Repr-Digest` helpers), wire instants (`instant`, six fractional digits), and
 `ErrorCode`, every stable error code with its HTTP status (incl. the five `PORTAL.*` codes). Leaf
-crate: serde only, so the launcher and its Windows build can depend on it.
+crate: serde only, so Infinity Launcher and the portal can depend on it.
 
 | Module | Contract |
 | --- | --- |
@@ -30,5 +30,5 @@ in code, never captured game traffic (OD-17).
 cargo test -p fi-protocol   # 13 unit + 3 parity tests
 ```
 
-OD-74: `accounts::TokenGrant` accepts only native `id_token`. Retired launcher-browser/device
-DTOs and routes live under `reference` for the frozen Rust launcher only, never active services.
+OD-74: `accounts::TokenGrant` accepts only native `id_token`. The retired launcher-browser/device
+DTOs and routes (the `reference` module, for the deleted ForzaMP launcher) are gone.

@@ -1,12 +1,13 @@
 // Copyright (C) 2026 Alexandre and contributors. GPL-3.0-only; see LICENSE and NOTICE.
-/* forzamp-overlay.dll for the ForzaMP launcher 4.0: the same host ABI 2
- * (fi_overlay.h), with the fields the 4.0 hook adds at the end. The 4.0 overlay draws the launcher's toasts and its overlay page
- * in the game's frame; it reaches the launcher's local API itself (GET /local/v1/toasts and /local/v1/overlay/view, the launcher's
- * docs/contracts/LAUNCHER_API.md "In-game toasts" and "In-game overlay") with the port and the token the hook read from the session file.
+/* forzamp-overlay.dll, 4.0: the same host ABI 2 (fi_overlay.h), with the fields the 4.0 hook adds at the end. The 4.0 overlay
+ * draws the hook's lobby, invites and toasts and its overlay page in the game's frame; it asks the hook through lapi_send
+ * (GET /local/v1/toasts and /local/v1/overlay/view, docs/contracts/MOD_OVERLAY.md), in-process: there is no socket.
  *
- * - The 4.0 hook passes size = sizeof(FiOverlayHostV4) (72; an older hook 64), flags with FI_OVERLAY_V4, an empty ui_pipe (L"").
- * - lapi_send (size 72): the hook's own answer to a local API request, in-process. On Infinity Launcher's start the hook has no
- *   launcher to point at (lapi_port 0, lapi_token ""): the overlay then asks every route through lapi_send, the same JSON.
+ * - The 4.0 hook passes size = sizeof(FiOverlayHostV4) (72), flags with FI_OVERLAY_V4, an empty ui_pipe (L"").
+ * - lapi_send (size 72): the hook's own answer to a local API request, in-process. The overlay asks every route through it, the
+ *   same JSON; without it (an older, size 64 host) the overlay refuses to start.
+ * - lapi_port and lapi_token stay in the struct so that the layout does not move (old overlay DLLs still load): the hook always
+ *   passes 0 and "", and this overlay ignores them.
  * - A 3.x overlay given this host refuses it (FI_OVERLAY_E_PIPE: no UI pipe); the 4.0 overlay refuses a 3.x host
  *   (FI_OVERLAY_E_SIZE: no local API). Neither starts with the other's hook. */
 #ifndef FI_OVERLAY_V4_H
@@ -20,13 +21,13 @@
 extern "C" {
 #endif
 
-#define FI_OVERLAY_V4 0x4u /* flags bit 2: the 4.0 host below (the launcher's local API, no UI pipe) */
+#define FI_OVERLAY_V4 0x4u /* flags bit 2: the 4.0 host below (the hook's local API, no UI pipe) */
 
 typedef struct FiOverlayHostV4 {
     FiOverlayHost base;     /* base.size = sizeof(FiOverlayHostV4); base.ui_pipe = L"" */
-    uint32_t lapi_port;     /* the launcher's local API on 127.0.0.1 (the session file's launcher = "127.0.0.1:<port>") */
+    uint32_t lapi_port;     /* always 0 (kept for the ABI: there is no local API over TCP any more) */
     uint32_t reserved;      /* 0 */
-    const char *lapi_token; /* its bearer token (launcher_token), NUL-terminated ASCII; copied, never logged */
+    const char *lapi_token; /* always "" (kept for the ABI) */
     /* size 72: one request answered by the hook (its fi_lapi_send): the HTTP status (0 none), the body NUL-terminated in out,
        its length in *size (0 when it did not fit). Any thread; a long poll may hold it up to 25 s. 0: none (an older hook). */
     uint32_t (*lapi_send)(const wchar_t *method, const wchar_t *path, const char *body, size_t body_size, char *out, size_t cap,

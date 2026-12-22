@@ -12,7 +12,7 @@ Environment=XDG_DATA_HOME=/var/lib
 StateDirectory=forzamp-server
 StateDirectoryMode=0700
 ExecStart=/usr/local/bin/forzamp-server host
-# Also how a restart asked from the launcher comes back.
+# Also how a restart asked from Infinity Launcher comes back.
 Restart=always
 RestartSec=2
 # The server stops its own engine.

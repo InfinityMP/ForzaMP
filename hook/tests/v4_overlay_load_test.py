@@ -3,8 +3,8 @@
 Builds the test hook, tests/v4_launch_test.c's child and tests/v4_overlay_load_fake.c (a stand-in overlay that writes the
 host it was handed). A fake launcher local API refuses the seat (409: offline; the overlay is loaded online or not). Checked:
 - with the DLL there: fi_overlay_start gets ABI 2, size 72 (FiOverlayHostV4, its lapi_send set), flags FI_OVERLAY_V4 (4), an empty UI pipe, the
-  session file's port and token; its log line reaches forzamp.log; the hook says the overlay started;
-- no DLL: the hook says the launcher's own window shows its toasts, and plays on;
+  port 0 and an empty token (the overlay asks the hook in-process); its log line reaches forzamp.log; the hook says the overlay started;
+- no DLL: the hook says there are no toasts in the game, and plays on;
 - a DLL that refuses (a 3.x overlay answers FI_OVERLAY_E_PIPE, -4): the hook says so and plays on;
 - the launcher's token is never in forzamp.log;
 - the game's Invite friends (freeroam.c's slot 9, fi_launch_invite_friends): with the overlay that opens its Invite column
@@ -82,18 +82,18 @@ def main():
             return host, log
 
         host, log = child("loaded")
-        want = {"abi": "2", "size": "72", "send": "1", "flags": "4", "pipe_len": "0", "port": str(api.server_address[1]), "token": TOKEN, "log": "1"}
+        want = {"abi": "2", "size": "72", "send": "1", "flags": "4", "pipe_len": "0", "port": "0", "token": "", "log": "1"}
         for key, value in want.items():
             if host.get(key) != value:
                 problems.append(f"loaded: {key} = {host.get(key)!r}, want {value!r}")
-        for line in ("OVERLAY: fake overlay: started by the hook", "4.0: overlay started: the launcher's toasts are drawn in the game"):
+        for line in ("OVERLAY: fake overlay: started by the hook", "4.0: overlay started: the hook's own lobby, invites and toasts are drawn in the game (in-process)."):
             if line not in log:
                 problems.append(f"loaded: log line missing: {line}")
         print("loaded".ljust(16), "ok" if not problems else "FAIL", flush=True)
 
         before = len(problems)
         host, log = child("absent", overlay=False)
-        if "4.0: no overlay (data\\forzamp\\forzamp-overlay.dll): the launcher's own window shows its toasts." not in log or host:
+        if "4.0: no overlay (data\\forzamp\\forzamp-overlay.dll): no toasts in the game." not in log or host:
             problems.append("absent: no 'no overlay' line, or something was loaded")
         if "4.0 REFUSED: the launcher refused the seat" not in log:
             problems.append("absent: the start went on differently (the seat's refusal is not logged)")
